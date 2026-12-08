@@ -77,7 +77,8 @@ const secondaryButtonClass = "rounded-lg border border-slate-300 bg-white px-3 p
 export default function PrimaryStagingConsole() {
   const [actor, setActor] = useState<Actor | null>(null);
   const [state, setState] = useState<ConsoleState | null>(null);
-  const [accessToken, setAccessToken] = useState("");
+  const [username, setUsername] = useState("marc");
+  const [password, setPassword] = useState("");
   const [notice, setNotice] = useState("Loading staging session…");
   const [busy, setBusy] = useState(false);
   const [eventOrganizerId, setEventOrganizerId] = useState("");
@@ -109,7 +110,7 @@ export default function PrimaryStagingConsole() {
         setNotice(`Signed in as ${body.actor.email}.`);
       } else {
         setState(null);
-        setNotice("Enter the staging access token, then choose a synthetic persona.");
+        setNotice("Sign in with your staging username and password.");
       }
     } catch (error) {
       setNotice(messageFor(error));
@@ -126,13 +127,16 @@ export default function PrimaryStagingConsole() {
         headers: {
           "content-type": "application/json",
           "x-csrf-token": csrfToken(),
-          ...(persona === "none" ? {} : { "x-primary-staging-access-token": accessToken }),
+          ...(persona === "none" ? {} : {
+            "x-primary-staging-username": username,
+            "x-primary-staging-password": password,
+          }),
         },
         body: JSON.stringify({ persona }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Unable to change staging persona.");
-      setAccessToken("");
+      setPassword("");
       setActor(body.actor);
       if (body.actor) await loadState(); else setState(null);
       setNotice(body.actor ? `Signed in as ${body.actor.email}.` : "Signed out of the staging console.");
@@ -236,13 +240,16 @@ export default function PrimaryStagingConsole() {
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="text-xl font-semibold">Synthetic access</h2>
         {!actor ? (
-          <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
-            <label className="text-sm font-medium">Staging access token
-              <input className={`${inputClass} mt-1`} type="password" autoComplete="off" value={accessToken} onChange={(event) => setAccessToken(event.target.value)} />
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto_auto]">
+            <label className="text-sm font-medium">Username
+              <input className={`${inputClass} mt-1`} name="username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} />
             </label>
-            <button className={`${buttonClass} self-end`} disabled={busy || accessToken.length < 32} onClick={() => void switchPersona("organizer")}>Use organizer</button>
-            <button className={`${buttonClass} self-end`} disabled={busy || accessToken.length < 32} onClick={() => void switchPersona("admin")}>Use admin</button>
-            <button className={`${buttonClass} self-end`} disabled={busy || accessToken.length < 32} onClick={() => void switchPersona("buyer")}>Use buyer</button>
+            <label className="text-sm font-medium">Password
+              <input className={`${inputClass} mt-1`} name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+            </label>
+            <button className={`${buttonClass} self-end`} disabled={busy || !username || password.length < 12} onClick={() => void switchPersona("organizer")}>Log in as organizer</button>
+            <button className={`${buttonClass} self-end`} disabled={busy || !username || password.length < 12} onClick={() => void switchPersona("admin")}>Log in as admin</button>
+            <button className={`${buttonClass} self-end`} disabled={busy || !username || password.length < 12} onClick={() => void switchPersona("buyer")}>Log in as buyer</button>
           </div>
         ) : (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">

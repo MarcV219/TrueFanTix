@@ -10,7 +10,7 @@ import {
   requirePrimaryStagingActor,
   requirePrimaryStagingConsole,
   STAGING_ORGANIZER_EMAIL,
-  verifyPrimaryStagingAccessToken,
+  verifyPrimaryStagingCredentials,
 } from "@/lib/primary/staging-console";
 import { deleteCurrentSession } from "@/lib/auth/session";
 import { GET as getSession, POST as postSession } from "@/app/api/staging/primary/session/route";
@@ -55,7 +55,7 @@ jest.mock("@/lib/primary/staging-console", () => ({
   ensurePrimaryStagingPersona: jest.fn(),
   requirePrimaryStagingActor: jest.fn(),
   requirePrimaryStagingConsole: jest.fn(),
-  verifyPrimaryStagingAccessToken: jest.fn(),
+  verifyPrimaryStagingCredentials: jest.fn(),
 }));
 
 jest.mock("@/lib/primary/staging-refund-console", () => ({
@@ -107,7 +107,7 @@ const mockedAdvanceBuyerJourney = advancePrimaryStagingBuyerJourney as jest.Mock
 const mockedDeleteSession = deleteCurrentSession as jest.MockedFunction<typeof deleteCurrentSession>;
 const mockedEstablishPersonaSession = establishPrimaryStagingPersonaSession as jest.MockedFunction<typeof establishPrimaryStagingPersonaSession>;
 const mockedEnsurePersona = ensurePrimaryStagingPersona as jest.MockedFunction<typeof ensurePrimaryStagingPersona>;
-const mockedVerifyAccessToken = verifyPrimaryStagingAccessToken as jest.MockedFunction<typeof verifyPrimaryStagingAccessToken>;
+const mockedVerifyCredentials = verifyPrimaryStagingCredentials as jest.MockedFunction<typeof verifyPrimaryStagingCredentials>;
 const mockedOrganizerService = PrimaryOrganizerService as jest.MockedClass<typeof PrimaryOrganizerService>;
 const mockedEventService = PrimaryEventService as jest.MockedClass<typeof PrimaryEventService>;
 const mockedTicketTypeService = PrimaryTicketTypeService as jest.MockedClass<typeof PrimaryTicketTypeService>;
@@ -129,7 +129,7 @@ describe("primary staging console API boundary", () => {
     mockedConsole.mockReturnValue({ environmentId: "isolated-preview" } as never);
     mockedEnsureCsrfCookie.mockResolvedValue("test-csrf-token");
     mockedCsrf.mockResolvedValue({ ok: true } as never);
-    mockedVerifyAccessToken.mockReturnValue(true);
+    mockedVerifyCredentials.mockReturnValue(true);
     mockedPrisma.primaryOrganizer.findMany.mockResolvedValue([]);
     mockedPrisma.primaryAuditEvent.findMany.mockResolvedValue([]);
     mockedRefundState.mockResolvedValue(null);

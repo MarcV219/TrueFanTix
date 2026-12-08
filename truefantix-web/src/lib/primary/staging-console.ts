@@ -137,6 +137,19 @@ export function verifyPrimaryStagingAccessToken(
   return timingSafeEqual(suppliedDigest, expectedDigest);
 }
 
+export function verifyPrimaryStagingCredentials(
+  suppliedUsername: string | null | undefined,
+  suppliedPassword: string | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  requirePrimaryStagingConsole(env);
+  const expectedUsername = env.PRIMARY_STAGING_CONSOLE_USERNAME?.trim() || "marc";
+  const suppliedUsernameDigest = createHash("sha256").update(suppliedUsername?.trim() ?? "").digest();
+  const expectedUsernameDigest = createHash("sha256").update(expectedUsername).digest();
+  return timingSafeEqual(suppliedUsernameDigest, expectedUsernameDigest)
+    && verifyPrimaryStagingAccessToken(suppliedPassword, env);
+}
+
 export function requirePrimaryStagingConsole(env: NodeJS.ProcessEnv = process.env) {
   const result = getPrimaryStagingConsoleGate(env);
   if (!result.ready) throw new PrimaryStagingConsoleUnavailableError(result.reason);

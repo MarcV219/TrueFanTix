@@ -10,7 +10,7 @@ import {
   requirePrimaryStagingActor,
   requirePrimaryStagingConsole,
   type StagingPersona,
-  verifyPrimaryStagingAccessToken,
+  verifyPrimaryStagingCredentials,
 } from "@/lib/primary/staging-console";
 
 function unavailable() {
@@ -54,8 +54,11 @@ export async function POST(req: Request) {
       return noStore(NextResponse.json({ ok: true, actor: null }));
     }
 
-    if (!verifyPrimaryStagingAccessToken(req.headers.get("x-primary-staging-access-token"))) {
-      return noStore(NextResponse.json({ ok: false, error: "INVALID_ACCESS_TOKEN" }, { status: 401 }));
+    if (!verifyPrimaryStagingCredentials(
+      req.headers.get("x-primary-staging-username"),
+      req.headers.get("x-primary-staging-password"),
+    )) {
+      return noStore(NextResponse.json({ ok: false, error: "INVALID_CREDENTIALS" }, { status: 401 }));
     }
 
     const actor = await establishPrimaryStagingPersonaSession(body.persona as StagingPersona);
