@@ -122,6 +122,7 @@ export default function AppHeader() {
   const isForum = current.startsWith("/forum");
   const isTickets = current.startsWith("/tickets");
   const isHome = current === "/";
+  const isPrimaryStagingConsole = current.startsWith("/staging/primary");
 
   const displayName =
     me?.displayName?.trim() || (me ? `${me.firstName} ${me.lastName}` : "");
@@ -340,7 +341,7 @@ export default function AppHeader() {
             </>
           ) : null}
 
-          {meLoaded ? (
+          {!isPrimaryStagingConsole && meLoaded ? (
             isLoggedIn ? (
               <button
                 type="button"
@@ -373,7 +374,9 @@ export default function AppHeader() {
       {/* Status row ONLY (no extra Account link) */}
       <div className="border-t border-[var(--border)] bg-[var(--background)]/95">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 text-sm text-[var(--foreground)]/80">
-          {!meLoaded ? (
+          {isPrimaryStagingConsole ? (
+            <span>Isolated primary staging console — persona status is shown under Synthetic access below.</span>
+          ) : !meLoaded ? (
             <span>Checking session…</span>
           ) : isLoggedIn ? (
             <span>
