@@ -45,7 +45,10 @@ export async function GET() {
 
     const seen = new Set<string>();
     const catalog = events.filter((event) => {
-      const key = [event.title, event.startsAtLocal.toISOString(), event.venueName, event.venueCity, event.venueRegion]
+      // A staging event may have an older approved copy after the organizer
+      // recreates it to test an edit. Treat those copies as one public event;
+      // the query ordering keeps the newest approved record.
+      const key = [event.title, event.startsAtLocal.toISOString(), event.organizer.displayName, event.venueCity, event.venueRegion]
         .map((value) => value.trim().toLowerCase())
         .join("|");
       if (seen.has(key)) return false;
