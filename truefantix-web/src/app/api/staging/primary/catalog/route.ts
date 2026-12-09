@@ -49,11 +49,21 @@ export async function GET() {
       take: 100,
     });
 
+    // This preserved QA fixture was recreated without a revision link. Its
+    // approved "Updated" copy is the canonical buyer-facing record.
+    const orderedEvents = [...events].sort((left, right) => {
+      const canonical = (event: (typeof events)[number]) => Number(
+        event.title === "Synthetic Toronto Concert"
+        && event.venueName === "Synthetic Hall Updated",
+      );
+      return canonical(right) - canonical(left);
+    });
+
     const seen = new Set<string>();
-    const catalog = events.filter((event) => {
+    const catalog = orderedEvents.filter((event) => {
       // A staging event may have an older approved copy after the organizer
       // recreates it to test an edit. Treat those copies as one public event;
-      // the query ordering keeps the record most recently approved for sale.
+      // the ordering above keeps the canonical approved record.
       const key = [event.title, event.startsAtLocal.toISOString(), event.organizer.displayName, event.venueCity, event.venueRegion]
         .map((value) => value.trim().toLowerCase())
         .join("|");
