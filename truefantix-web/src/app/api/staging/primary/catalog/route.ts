@@ -39,7 +39,7 @@ export async function GET() {
         organizer: { select: { displayName: true } },
         ticketTypes: { where: { status: "ACTIVE" }, orderBy: { basePriceMinor: "asc" } },
       },
-      orderBy: [{ startsAtLocal: "asc" }, { createdAt: "desc" }],
+      orderBy: [{ startsAtLocal: "asc" }, { updatedAt: "desc" }, { createdAt: "desc" }],
       take: 100,
     });
 
@@ -47,7 +47,7 @@ export async function GET() {
     const catalog = events.filter((event) => {
       // A staging event may have an older approved copy after the organizer
       // recreates it to test an edit. Treat those copies as one public event;
-      // the query ordering keeps the newest approved record.
+      // the query ordering keeps the most recently updated approved record.
       const key = [event.title, event.startsAtLocal.toISOString(), event.organizer.displayName, event.venueCity, event.venueRegion]
         .map((value) => value.trim().toLowerCase())
         .join("|");
