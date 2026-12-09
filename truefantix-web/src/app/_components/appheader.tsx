@@ -36,6 +36,8 @@ type UserAction = {
   count: number;
 };
 
+type StagingActor = { email: string; firstName: string | null; lastName: string | null };
+
 function normalizePath(p: string | null) {
   if (!p) return null;
   return p.split("?")[0].split("#")[0];
@@ -110,6 +112,7 @@ export default function AppHeader() {
   const [adminQueueCount, setAdminQueueCount] = React.useState<number | null>(null);
   const [userActions, setUserActions] = React.useState<UserAction[]>([]);
   const [userActionCount, setUserActionCount] = React.useState(0);
+  const [stagingActor, setStagingActor] = React.useState<StagingActor | null>(null);
 
   const isLoggedIn = !!me;
 
@@ -158,6 +161,25 @@ export default function AppHeader() {
       setMeLoaded(true);
     }
   }
+
+  React.useEffect(() => {
+    let active = true;
+    async function refreshStagingActor() {
+      if (!current.startsWith("/tickets") && !current.startsWith("/primary/")) {
+        if (active) setStagingActor(null);
+        return;
+      }
+      try {
+        const response = await fetch("/api/staging/primary/session", { cache: "no-store" });
+        const body = await response.json();
+        if (active) setStagingActor(response.ok ? body.actor ?? null : null);
+      } catch {
+        if (active) setStagingActor(null);
+      }
+    }
+    void refreshStagingActor();
+    return () => { active = false; };
+  }, [current]);
 
   // Initial mount
   React.useEffect(() => {
@@ -376,6 +398,8 @@ export default function AppHeader() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 text-sm text-[var(--foreground)]/80">
           {isPrimaryStagingConsole ? (
             <span>Isolated primary staging console — persona status is shown under Synthetic access below.</span>
+          ) : stagingActor ? (
+            <span>Staging test session · Signed in as <span className="font-semibold text-[var(--foreground)]">{stagingActor.firstName} {stagingActor.lastName}</span></span>
           ) : !meLoaded ? (
             <span>Checking session…</span>
           ) : isLoggedIn ? (

@@ -25,7 +25,7 @@ describe("primary staging organizer browser flow", () => {
     jest.restoreAllMocks();
   });
 
-  it("requires the console token, enters only the synthetic organizer persona, and exposes the workflow", async () => {
+  it("requires staging credentials, enters only the synthetic organizer persona, and exposes the workflow", async () => {
     const fetchMock = jest.spyOn(global, "fetch")
       .mockResolvedValueOnce(response({ ok: true, actor: null }))
       .mockResolvedValueOnce(response({ ok: true, actor: organizer }))
@@ -49,11 +49,14 @@ describe("primary staging organizer browser flow", () => {
 
     render(<PrimaryStagingConsole />);
 
-    const token = await screen.findByLabelText("Staging access token");
-    const enter = screen.getByRole("button", { name: "Use organizer" });
+    const username = await screen.findByLabelText("Username");
+    const password = screen.getByLabelText("Password");
+    const enter = screen.getByRole("button", { name: "Log in as organizer" });
     expect(enter).toBeDisabled();
 
-    await user.type(token, "staging-access-token-that-is-longer-than-thirty-two-characters");
+    await user.clear(username);
+    await user.type(username, "marc");
+    await user.type(password, "staging-access-token-that-is-longer-than-thirty-two-characters");
     await user.click(enter);
 
     expect(await screen.findByRole("status")).toHaveTextContent(
@@ -71,7 +74,8 @@ describe("primary staging organizer browser flow", () => {
         method: "POST",
         headers: expect.objectContaining({
           "x-csrf-token": "browser-test-csrf",
-          "x-primary-staging-access-token": "staging-access-token-that-is-longer-than-thirty-two-characters",
+          "x-primary-staging-username": "marc",
+          "x-primary-staging-password": "staging-access-token-that-is-longer-than-thirty-two-characters",
         }),
         body: JSON.stringify({ persona: "organizer" }),
       }),

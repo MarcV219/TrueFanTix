@@ -42,6 +42,19 @@ type CatalogSuggestion = {
   country?: string;
   metadata?: string | null;
 };
+type PrimaryStagingEvent = {
+  id: string;
+  title: string;
+  category: string;
+  organizerName: string;
+  startsAt: string;
+  timezone: string;
+  venueName: string;
+  venueCity: string;
+  venueRegion: string;
+  minimumPriceMinor: number;
+  currency: string;
+};
 
 const DEFAULT_RADIUS_VALUE = "50";
 const DEFAULT_RADIUS_UNIT: RadiusUnit = "km";
@@ -325,6 +338,25 @@ export default function TicketsPage() {
   const [searchSuggestionCoords, setSearchSuggestionCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [selectedSearchSuggestion, setSelectedSearchSuggestion] = useState<CatalogSuggestion | null>(null);
   const [showSearchSuggestions, setShowSearchSuggestions] = useState(false);
+  const [primaryStagingEvents, setPrimaryStagingEvents] = useState<PrimaryStagingEvent[]>([]);
+  const [primaryStagingMode] = useState(() => getInitialQueryParam("primary") === "staging");
+
+  useEffect(() => {
+    if (!primaryStagingMode) return;
+    let active = true;
+    async function fetchPrimaryStagingEvents() {
+      try {
+        const response = await fetch("/api/staging/primary/catalog", { cache: "no-store" });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? "Unable to load primary staging tickets.");
+        if (active) setPrimaryStagingEvents(Array.isArray(body.events) ? body.events : []);
+      } catch (error) {
+        if (active) setError(error instanceof Error ? error.message : "Unable to load primary staging tickets.");
+      }
+    }
+    void fetchPrimaryStagingEvents();
+    return () => { active = false; };
+  }, [primaryStagingMode]);
 
   useEffect(() => {
     async function fetchTickets() {
@@ -1007,6 +1039,31 @@ export default function TicketsPage() {
       {/* Tickets Grid */}
       <section className="py-8 px-4 flex-1">
         <div className="max-w-7xl mx-auto">
+          {primaryStagingMode && (
+            <div className="mb-8">
+              <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-950">
+                Isolated staging · Primary purchases use test mode only · no real tickets or money
+              </div>
+              <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Primary tickets from organizers</h2>
+              <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">Buy directly from the event organizer.</p>
+              {primaryStagingEvents.length > 0 ? (
+                <div className="mt-5 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+                  {primaryStagingEvents.map((event) => (
+                    <Link key={event.id} href={`/primary/events/${encodeURIComponent(event.id)}`} className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm transition hover:border-blue-500 hover:shadow-md dark:bg-gray-800">
+                      <p className="text-xs font-bold uppercase tracking-wide text-blue-700">Primary · {event.category}</p>
+                      <h3 className="mt-1 text-xl font-semibold text-gray-950 dark:text-white">{event.title}</h3>
+                      <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">Presented by {event.organizerName}</p>
+                      <p className="mt-3 text-sm text-gray-900 dark:text-white">{new Date(event.startsAt).toLocaleString("en-CA", { dateStyle: "long", timeStyle: "short", timeZone: event.timezone })}</p>
+                      <p className="text-sm text-gray-900 dark:text-white">{event.venueName} · {event.venueCity}, {event.venueRegion}</p>
+                      <p className="mt-4 font-bold text-gray-950 dark:text-white">From {formatMoney(event.minimumPriceMinor / 100, event.currency)} {event.currency}</p>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-5 rounded-xl bg-gray-100 p-5 text-gray-700">No approved primary tickets are currently on sale.</p>
+              )}
+            </div>
+          )}
           <div className="mb-6">
             <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:flex-row sm:items-center sm:justify-between">
               <div>

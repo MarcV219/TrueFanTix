@@ -140,6 +140,7 @@ export default function PrimaryStagingConsole() {
       setActor(body.actor);
       if (body.actor) await loadState(); else setState(null);
       setNotice(body.actor ? `Signed in as ${body.actor.email}.` : "Signed out of the staging console.");
+      if (persona === "buyer" && body.actor) window.location.assign("/tickets?primary=staging");
     } catch (error) {
       setNotice(messageFor(error));
     } finally {
@@ -229,7 +230,7 @@ export default function PrimaryStagingConsole() {
     <main className="mx-auto min-h-screen max-w-6xl space-y-6 bg-slate-50 px-4 py-8 text-slate-950 sm:px-6">
       <header className="rounded-2xl bg-[#0b2e4e] p-6 text-white shadow-lg">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">Isolated staging only</p>
-        <h1 className="mt-2 text-3xl font-bold !text-white">Primary organizer test console</h1>
+        <h1 className="mt-2 text-3xl font-bold !text-white">Primary ticketing test console</h1>
         <p className="mt-2 max-w-3xl text-sm text-slate-200">Synthetic data only. Refund and cancellation records are local simulations: no provider call, money movement, payout, email, webhook, cron, QR scanning, or live data.</p>
       </header>
 
@@ -253,7 +254,7 @@ export default function PrimaryStagingConsole() {
           </div>
         ) : (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
-            <span><strong>{actor.role === "ADMIN" ? "Admin reviewer" : "Organizer owner"}</strong> · {actor.email}</span>
+            <span><strong>{actor.email === "pilot-buyer@primary-staging.example.invalid" ? "Synthetic buyer" : actor.role === "ADMIN" ? "Admin reviewer" : "Organizer owner"}</strong> · {actor.email}</span>
             <button className={secondaryButtonClass} disabled={busy} onClick={() => void switchPersona("none")}>Sign out</button>
           </div>
         )}
@@ -311,7 +312,7 @@ export default function PrimaryStagingConsole() {
         <section className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
           <h2 className="text-xl font-semibold">Primary ticket pilot storefront</h2>
           <p className="mt-2 text-sm text-slate-600">You are using the isolated synthetic buyer. Payments use Stripe test mode only.</p>
-          <Link className={`${buttonClass} mt-4 inline-block`} href="/primary/events">Browse primary events</Link>
+          <Link className={`${buttonClass} mt-4 inline-block`} href="/tickets?primary=staging">Browse tickets</Link>
         </section>
       )}
 
