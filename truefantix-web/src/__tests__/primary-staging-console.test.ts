@@ -228,7 +228,7 @@ describe("primary staging console boundary", () => {
     expect(mockedTx.user.create).not.toHaveBeenCalled();
   });
 
-  it("revokes every prior persona session before installing the access-token session", async () => {
+  it("does not revoke another browser's staging session when the caller has no session", async () => {
     mockedTx.user.findMany.mockResolvedValue([{
       id: "organizer-1",
       email: "drifted-organizer@example.test",
@@ -244,13 +244,7 @@ describe("primary staging console boundary", () => {
       email: "organizer@primary-staging.example.invalid",
     });
 
-    expect(mockedTx.session.deleteMany).toHaveBeenCalledWith({
-      where: {
-        OR: [
-          { user: { is: expect.objectContaining({ OR: expect.any(Array) }) } },
-        ],
-      },
-    });
+    expect(mockedTx.session.deleteMany).not.toHaveBeenCalled();
     expect(mockedTx.session.create).toHaveBeenCalledWith({
       data: {
         userId: "organizer-1",
@@ -259,15 +253,12 @@ describe("primary staging console boundary", () => {
       },
     });
     expect(mockedSetSessionCookie).toHaveBeenCalledWith("new-staging-session-token");
-    expect(mockedTx.session.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
-      mockedTx.session.create.mock.invocationCallOrder[0],
-    );
     expect(mockedTx.session.create.mock.invocationCallOrder[0]).toBeLessThan(
       mockedSetSessionCookie.mock.invocationCallOrder[0],
     );
   });
 
-  it("revokes the current bearer and every managed staging bearer atomically", async () => {
+  it("rotates only the caller's current bearer atomically", async () => {
     mockedCurrentSessionHash.mockResolvedValue("current-admin-session-hash");
     mockedTx.user.findMany.mockResolvedValue([{
       id: "organizer-1",
@@ -282,12 +273,7 @@ describe("primary staging console boundary", () => {
     await establishPrimaryStagingPersonaSession("organizer");
 
     expect(mockedTx.session.deleteMany).toHaveBeenCalledWith({
-      where: {
-        OR: [
-          { user: { is: expect.objectContaining({ OR: expect.any(Array) }) } },
-          { tokenHash: "current-admin-session-hash" },
-        ],
-      },
+      where: { tokenHash: "current-admin-session-hash" },
     });
   });
 

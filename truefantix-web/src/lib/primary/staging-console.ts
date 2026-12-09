@@ -315,19 +315,12 @@ export async function establishPrimaryStagingPersonaSession(
   const actor = await db.$transaction(async (tx) => {
     const restored = await restorePrimaryStagingPersona(tx, persona, passwordHash);
 
-    // A pre-existing session may have been issued before a managed identity was
-    // restored. Revoke every managed staging bearer in the same transaction that
-    // restores the exact persona, including identities recognized by immutable
-    // staging markers after contact drift. Also revoke the caller's current bearer
-    // so overwriting the browser cookie cannot leave an ordinary session valid.
-    await tx.session.deleteMany({
-      where: {
-        OR: [
-          { user: { is: primaryStagingManagedUserWhere() } },
-          ...(currentTokenHash ? [{ tokenHash: currentTokenHash }] : []),
-        ],
-      },
-    });
+    // Rotate only the caller's current bearer. Revoking every managed staging
+    // session here signs other browsers out whenever a smoke check or another
+    // tester selects a persona.
+    if (currentTokenHash) {
+      await tx.session.deleteMany({ where: { tokenHash: currentTokenHash } });
+    }
     await tx.session.create({ data: { userId: restored.id, tokenHash, expiresAt } });
     return restored;
   }, { isolationLevel: "Serializable" });
