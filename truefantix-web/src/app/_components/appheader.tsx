@@ -38,6 +38,13 @@ type UserAction = {
 
 type StagingActor = { email: string; firstName: string | null; lastName: string | null };
 
+export function ticketsHrefForNavigation(current: string, stagingActor: StagingActor | null) {
+  const isPrimaryStagingRoute =
+    current.startsWith("/primary/") || current.startsWith("/staging/primary");
+
+  return stagingActor || isPrimaryStagingRoute ? "/tickets?primary=staging" : "/tickets";
+}
+
 function normalizePath(p: string | null) {
   if (!p) return null;
   return p.split("?")[0].split("#")[0];
@@ -126,6 +133,7 @@ export default function AppHeader() {
   const isTickets = current.startsWith("/tickets");
   const isHome = current === "/";
   const isPrimaryStagingConsole = current.startsWith("/staging/primary");
+  const ticketsHref = ticketsHrefForNavigation(current, stagingActor);
 
   const displayName =
     me?.displayName?.trim() || (me ? `${me.firstName} ${me.lastName}` : "");
@@ -327,7 +335,7 @@ export default function AppHeader() {
         <nav className="flex items-center gap-2 flex-wrap justify-end">
           {!current.startsWith("/admin") ? <LanguageSwitch /> : null}
           <NavPill href="/" label={t("Home")} active={isHome} />
-          <NavPill href="/tickets" label={t("Tickets")} active={isTickets} />
+          <NavPill href={ticketsHref} label={t("Tickets")} active={isTickets} />
           <NavPill href="/forum" label="Forum" active={isForum} />
           <NavPill
             href="/account"
