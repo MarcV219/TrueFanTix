@@ -7,6 +7,9 @@ import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryOrderService } from "@/lib/primary/order-service";
 import { PrimaryPaymentService, requirePrimaryStripeTestConfig, StripeTestModeAdapter } from "@/lib/primary/payment-service";
 import { createPrimaryAdmissionInternalCapability, PrimaryAdmissionService, requirePrimaryAdmissionTestConfig } from "@/lib/primary/admission-service";
+import { sendPrimaryOrderReceipt } from "@/lib/primary/receipt-email";
+import Stripe from "stripe";
+import { handlePrimaryRefundStripeEvent } from "@/lib/primary/staging-real-refund";
 
 export async function POST(req: Request) {
   try {
@@ -17,6 +20,11 @@ export async function POST(req: Request) {
     const signature = req.headers.get("stripe-signature");
     if (!signature) return NextResponse.json({ ok: false }, { status: 400 });
     const rawBody = await req.text();
+    const stripeEvent = new Stripe(stripeConfig.secretKey).webhooks.constructEvent(rawBody, signature, stripeConfig.webhookSecret);
+    if (["refund.created", "refund.updated", "charge.refunded"].includes(stripeEvent.type)) {
+      await handlePrimaryRefundStripeEvent(stripeEvent);
+      return NextResponse.json({ received: true });
+    }
     const orderService = new PrimaryOrderService(prisma, capability);
     const paymentService = new PrimaryPaymentService(prisma, capability, stripeConfig, new StripeTestModeAdapter(stripeConfig), orderService);
     const providerEvent = await paymentService.handleWebhook(rawBody, signature);
@@ -24,6 +32,7 @@ export async function POST(req: Request) {
     if (attempt?.status === "SUCCEEDED") {
       const admission = new PrimaryAdmissionService(prisma, capability, admissionConfig);
       await admission.issue({ internalCapability: createPrimaryAdmissionInternalCapability(capability), organizerId: attempt.organizerId, eventId: attempt.eventId, orderId: attempt.orderId, idempotencyKey: `payment:${attempt.id}:issue` });
+      await sendPrimaryOrderReceipt(attempt.orderId).catch((error) => console.error("[PRIMARY_RECEIPT]", error));
     }
     return NextResponse.json({ received: true });
   } catch {

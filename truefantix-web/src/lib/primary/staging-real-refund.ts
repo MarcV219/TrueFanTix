@@ -20,36 +20,93 @@ function assertStagingBoundary() {
   return { capability, stripeConfig: requirePrimaryStripeTestConfig(capability) };
 }
 
-export async function refundPaidPrimaryStagingOrder(input: { orderId: string; buyerUserId: string }) {
+function providerPayload(provider: Stripe.Refund) {
+  return { id: provider.id, status: provider.status, amount: provider.amount, currency: provider.currency, payment_intent: provider.payment_intent };
+}
+
+export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, providerEventId: string, eventType: string, providerCreatedAt: Date) {
+  assertStagingBoundary();
+  const refundId = provider.metadata?.primaryRefundId;
+  if (!refundId) throw new PrimaryDomainError("REFUND_METADATA_REQUIRED");
+  const refund = await prisma.primaryRefund.findUnique({ where: { id: refundId }, include: { attempts: { orderBy: { ordinal: "desc" }, take: 1 } } });
+  const attempt = refund?.attempts[0]; if (!refund || !attempt) throw new PrimaryDomainError("REFUND_ATTEMPT_NOT_FOUND");
+  if (provider.amount !== refund.requestedAmountMinor || provider.currency.toUpperCase() !== refund.currency) throw new PrimaryDomainError("REFUND_PROVIDER_MISMATCH");
+  const payload = providerPayload(provider); const evidenceDigest = digest(payload);
+  if (provider.status !== "succeeded") {
+    await prisma.$transaction(async (tx) => {
+      await tx.primaryRefundProviderEvent.upsert({ where: { providerEventId }, create: { attemptId: attempt.id, providerEventId, payloadDigest: evidenceDigest, eventType, providerCreatedAt }, update: {} });
+      if (attempt.status === "NOT_SENT" || attempt.status === "SEND_UNCERTAIN") await tx.primaryRefundProviderAttempt.update({ where: { id: attempt.id }, data: { status: "PROVIDER_ATTACHED", providerRefundId: provider.id } });
+      if (refund.status === "PROVIDER_PENDING") await tx.primaryRefund.update({ where: { id: refund.id }, data: { status: "RECONCILIATION_REQUIRED", finalityReason: `Stripe refund status: ${provider.status ?? "pending"}` } });
+    });
+    return { refundId: refund.id, status: "RECONCILIATION_REQUIRED" as const };
+  }
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.primaryRefund.findUniqueOrThrow({ where: { id: refund.id }, include: { order: true, items: true, attempts: { orderBy: { ordinal: "desc" }, take: 1 } } });
+    if (locked.status === "SUCCEEDED") return;
+    const lockedAttempt = locked.attempts[0]; if (!lockedAttempt) throw new PrimaryDomainError("REFUND_ATTEMPT_NOT_FOUND");
+    await tx.$queryRaw`SELECT id FROM "PrimaryOrder" WHERE id=${locked.orderId} FOR UPDATE`;
+    await tx.primaryRefundProviderEvent.upsert({ where: { providerEventId }, create: { attemptId: lockedAttempt.id, providerEventId, payloadDigest: evidenceDigest, eventType, providerCreatedAt }, update: {} });
+    if (lockedAttempt.status === "NOT_SENT" || lockedAttempt.status === "SEND_UNCERTAIN") await tx.primaryRefundProviderAttempt.update({ where: { id: lockedAttempt.id }, data: { status: "PROVIDER_ATTACHED", providerRefundId: provider.id } });
+    const attached = await tx.primaryRefundProviderAttempt.findUniqueOrThrow({ where: { id: lockedAttempt.id } });
+    if (attached.status !== "SUCCEEDED") await tx.primaryRefundProviderAttempt.update({ where: { id: attached.id }, data: { status: "SUCCEEDED", providerRefundId: provider.id, terminalEvidenceHash: evidenceDigest } });
+    await tx.primaryRefund.update({ where: { id: locked.id }, data: { status: "SUCCEEDED", finalityReason: "Stripe test refund succeeded." } });
+    const tickets = await tx.primaryAdmissionTicket.findMany({ where: { id: { in: locked.items.map((item) => item.admissionTicketId) } }, include: { credential: true } });
+    for (const ticket of tickets) {
+      if (!ticket.credential) throw new PrimaryDomainError("REFUND_CREDENTIAL_MISSING");
+      await tx.primaryAdmissionRevocation.create({ data: { organizerId: ticket.organizerId, eventId: ticket.eventId, admissionTicketId: ticket.id, credentialId: ticket.credential.id, refundId: locked.id, policyVersionId: locked.policyVersionId, actorUserId: locked.requestedByUserId, cause: "REFUND", reason: locked.reason, idempotencyKey: `${locked.requestKey}:revoke:${ticket.id}`, effectiveAt: new Date() } });
+      await tx.primaryAdmissionTicket.update({ where: { id: ticket.id }, data: { status: "VOIDED", voidedAt: new Date(), voidReason: locked.reason } });
+    }
+    const reservation = await tx.primaryInventoryReservation.findUniqueOrThrow({ where: { id: locked.order.reservationId } });
+    const remaining = reservation.quantity - tickets.length;
+    if (remaining <= 0) await tx.primaryInventoryReservation.update({ where: { id: reservation.id }, data: { quantity: 0, status: "RELEASED", paymentCommittedAt: null, reconciliationAfter: null, releasedAt: new Date() } });
+    else await tx.primaryInventoryReservation.update({ where: { id: reservation.id }, data: { quantity: remaining } });
+  }, { isolationLevel: "Serializable" });
+  return { refundId: refund.id, status: "SUCCEEDED" as const };
+}
+
+export async function handlePrimaryRefundStripeEvent(event: Stripe.Event) {
+  if (event.type === "refund.created" || event.type === "refund.updated") return reconcilePrimaryStripeRefund(event.data.object as Stripe.Refund, event.id, event.type, new Date(event.created * 1000));
+  if (event.type === "charge.refunded") {
+    const charge = event.data.object as Stripe.Charge;
+    const refunds = charge.refunds?.data ?? [];
+    return Promise.all(refunds.filter((refund) => refund.metadata?.primaryRefundId).map((refund) => reconcilePrimaryStripeRefund(refund, `${event.id}:${refund.id}`, event.type, new Date(event.created * 1000))));
+  }
+  throw new PrimaryDomainError("UNSUPPORTED_REFUND_PROVIDER_EVENT");
+}
+
+export async function refundPaidPrimaryStagingOrder(input: { orderId: string; requesterUserId: string; buyerUserId?: string; authorizedOrganizerId?: string; ticketIds?: string[] }) {
   const { stripeConfig } = assertStagingBoundary();
-  const requestKey = `staging-real-refund:${input.orderId}`;
+  if (!input.buyerUserId && !input.authorizedOrganizerId) throw new PrimaryDomainError("REFUND_AUTHORIZATION_REQUIRED");
+  const requestedTicketIds = [...new Set(input.ticketIds ?? [])].sort();
+  const requestKey = `staging-real-refund:${input.orderId}:${requestedTicketIds.length ? requestedTicketIds.join(".") : "all-issued"}`;
 
   const staged = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "PrimaryOrder" WHERE id=${input.orderId} FOR UPDATE`;
     const order = await tx.primaryOrder.findFirst({
-      where: { id: input.orderId, buyerUserId: input.buyerUserId },
+      where: { id: input.orderId, ...(input.buyerUserId ? { buyerUserId: input.buyerUserId } : { organizerId: input.authorizedOrganizerId }) },
       include: {
         paymentAttempt: true,
         admissionTickets: { include: { credential: true }, orderBy: { unitNumber: "asc" } },
-        refunds: { where: { requestKey }, include: { attempts: { orderBy: { ordinal: "asc" } } } },
+        refunds: { where: { requestKey }, include: { items: { select: { admissionTicketId: true } }, attempts: { orderBy: { ordinal: "asc" } } } },
       },
     });
     if (!order) throw new PrimaryDomainError("ORDER_NOT_FOUND");
     const existing = order.refunds[0];
-    if (existing) return { order, refund: existing, attempt: existing.attempts[0] };
+    if (existing) return { order, selectedTicketIds: existing.items.map((item) => item.admissionTicketId), refund: existing, attempt: existing.attempts[0] };
     if (order.status !== "PAID" || order.paymentAttempt?.status !== "SUCCEEDED" || !order.paymentAttempt.providerIntentId) throw new PrimaryDomainError("ORDER_NOT_REFUNDABLE");
-    if (!order.admissionTickets.length || order.admissionTickets.some((ticket) => ticket.status !== "ISSUED" || !ticket.credential)) throw new PrimaryDomainError("ORDER_TICKETS_NOT_REFUNDABLE");
+    const selectedTickets = order.admissionTickets.filter((ticket) => ticket.status === "ISSUED" && ticket.credential && (!requestedTicketIds.length || requestedTicketIds.includes(ticket.id)));
+    if (!selectedTickets.length || (requestedTicketIds.length && selectedTickets.length !== requestedTicketIds.length)) throw new PrimaryDomainError("ORDER_TICKETS_NOT_REFUNDABLE");
 
     await tx.$queryRaw`SELECT materialize_primary_purchase_allocations(${order.id})`;
     const allocations = await tx.primaryPurchaseAllocation.findMany({
-      where: { orderId: order.id, admissionTicketId: { in: order.admissionTickets.map((ticket) => ticket.id) }, refundable: true },
+      where: { orderId: order.id, admissionTicketId: { in: selectedTickets.map((ticket) => ticket.id) }, refundable: true },
       orderBy: [{ admissionTicketId: "asc" }, { orderComponentId: "asc" }],
     });
     const requestedAmountMinor = allocations.reduce((sum, allocation) => sum + allocation.amountMinor, 0);
-    if (requestedAmountMinor !== order.grossTotalMinor) throw new PrimaryDomainError("REFUND_ALLOCATION_MISMATCH");
-    const command = { orderId: order.id, paymentAttemptId: order.paymentAttempt.id, ticketIds: order.admissionTickets.map((ticket) => ticket.id), requestedAmountMinor, currency: order.currency, reason: REASON };
-    const refund = await tx.primaryRefund.create({ data: { organizerId: order.organizerId, eventId: order.eventId, orderId: order.id, paymentAttemptId: order.paymentAttempt.id, requestedByUserId: input.buyerUserId, policyVersionId: POLICY_ID, requestKey, commandDigest: digest(command), reason: REASON, requestedAmountMinor, currency: order.currency } });
-    for (const ticket of order.admissionTickets) {
+    if (requestedAmountMinor <= 0 || requestedAmountMinor > order.grossTotalMinor) throw new PrimaryDomainError("REFUND_ALLOCATION_MISMATCH");
+    const command = { orderId: order.id, paymentAttemptId: order.paymentAttempt.id, ticketIds: selectedTickets.map((ticket) => ticket.id), requestedAmountMinor, currency: order.currency, reason: REASON };
+    const refund = await tx.primaryRefund.create({ data: { organizerId: order.organizerId, eventId: order.eventId, orderId: order.id, paymentAttemptId: order.paymentAttempt.id, requestedByUserId: input.requesterUserId, policyVersionId: POLICY_ID, requestKey, commandDigest: digest(command), reason: REASON, requestedAmountMinor, currency: order.currency } });
+    for (const ticket of selectedTickets) {
       const ticketAllocations = allocations.filter((allocation) => allocation.admissionTicketId === ticket.id);
       const requestedMinor = ticketAllocations.reduce((sum, allocation) => sum + allocation.amountMinor, 0);
       const item = await tx.primaryRefundItem.create({ data: { refundId: refund.id, admissionTicketId: ticket.id, requestedMinor, currency: order.currency } });
@@ -57,8 +114,8 @@ export async function refundPaidPrimaryStagingOrder(input: { orderId: string; bu
     }
     await tx.primaryRefund.update({ where: { id: refund.id }, data: { status: "PROVIDER_PENDING" } });
     const authorization = { refundId: refund.id, providerIntentId: order.paymentAttempt.providerIntentId, amount: requestedAmountMinor, currency: order.currency };
-    const attempt = await tx.primaryRefundProviderAttempt.create({ data: { refundId: refund.id, ordinal: 1, providerKey: `primary:${refund.id}:1`, expectedAmountMinor: requestedAmountMinor, currency: order.currency, authorizationKey: `${requestKey}:authorize`, authorizationDigest: digest(authorization), authorizedByUserId: input.buyerUserId, authorizationReason: REASON } });
-    return { order, refund: { ...refund, status: "PROVIDER_PENDING" as const }, attempt };
+    const attempt = await tx.primaryRefundProviderAttempt.create({ data: { refundId: refund.id, ordinal: 1, providerKey: `primary:${refund.id}:1`, expectedAmountMinor: requestedAmountMinor, currency: order.currency, authorizationKey: `${requestKey}:authorize`, authorizationDigest: digest(authorization), authorizedByUserId: input.requesterUserId, authorizationReason: REASON } });
+    return { order, selectedTicketIds: selectedTickets.map((ticket) => ticket.id), refund: { ...refund, status: "PROVIDER_PENDING" as const }, attempt };
   }, { isolationLevel: "Serializable" });
 
   if (staged.refund.status === "SUCCEEDED") return { refundId: staged.refund.id, status: staged.refund.status };
@@ -77,30 +134,5 @@ export async function refundPaidPrimaryStagingOrder(input: { orderId: string; bu
     throw error;
   }
 
-  const payload = { id: provider.id, status: provider.status, amount: provider.amount, currency: provider.currency, payment_intent: provider.payment_intent };
-  if (provider.status !== "succeeded") {
-    await prisma.$transaction(async (tx) => {
-      await tx.primaryRefundProviderEvent.create({ data: { attemptId: staged.attempt!.id, providerEventId: `refund-response:${provider.id}`, payloadDigest: digest(payload), eventType: `refund.${provider.status ?? "pending"}`, providerCreatedAt: new Date(provider.created * 1000) } });
-      await tx.primaryRefundProviderAttempt.update({ where: { id: staged.attempt!.id }, data: { status: "PROVIDER_ATTACHED", providerRefundId: provider.id } });
-      await tx.primaryRefund.update({ where: { id: staged.refund.id }, data: { status: "RECONCILIATION_REQUIRED", finalityReason: `Stripe refund status: ${provider.status ?? "pending"}` } });
-    });
-    return { refundId: staged.refund.id, status: "RECONCILIATION_REQUIRED" as const };
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "PrimaryOrder" WHERE id=${staged.order.id} FOR UPDATE`;
-    const current = await tx.primaryRefund.findUniqueOrThrow({ where: { id: staged.refund.id } });
-    if (current.status === "SUCCEEDED") return;
-    await tx.primaryRefundProviderEvent.create({ data: { attemptId: staged.attempt!.id, providerEventId: `refund-response:${provider.id}`, payloadDigest: digest(payload), eventType: "refund.succeeded", providerCreatedAt: new Date(provider.created * 1000) } });
-    await tx.primaryRefundProviderAttempt.update({ where: { id: staged.attempt!.id }, data: { status: "SUCCEEDED", providerRefundId: provider.id, terminalEvidenceHash: digest(payload) } });
-    await tx.primaryRefund.update({ where: { id: staged.refund.id }, data: { status: "SUCCEEDED", finalityReason: "Stripe test refund succeeded." } });
-    const tickets = await tx.primaryAdmissionTicket.findMany({ where: { orderId: staged.order.id }, include: { credential: true } });
-    for (const ticket of tickets) {
-      if (!ticket.credential) throw new PrimaryDomainError("REFUND_CREDENTIAL_MISSING");
-      await tx.primaryAdmissionRevocation.create({ data: { organizerId: ticket.organizerId, eventId: ticket.eventId, admissionTicketId: ticket.id, credentialId: ticket.credential.id, refundId: staged.refund.id, policyVersionId: POLICY_ID, actorUserId: input.buyerUserId, cause: "REFUND", reason: REASON, idempotencyKey: `${requestKey}:revoke:${ticket.id}`, effectiveAt: new Date() } });
-      await tx.primaryAdmissionTicket.update({ where: { id: ticket.id }, data: { status: "VOIDED", voidedAt: new Date(), voidReason: REASON } });
-    }
-    await tx.primaryInventoryReservation.update({ where: { id: staged.order.reservationId }, data: { status: "RELEASED", paymentCommittedAt: null, reconciliationAfter: null, releasedAt: new Date() } });
-  }, { isolationLevel: "Serializable" });
-  return { refundId: staged.refund.id, status: "SUCCEEDED" as const };
+  return reconcilePrimaryStripeRefund(provider, `refund-response:${provider.id}`, `refund.${provider.status ?? "pending"}`, new Date(provider.created * 1000));
 }

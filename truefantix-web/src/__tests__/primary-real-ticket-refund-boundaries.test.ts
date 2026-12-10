@@ -7,10 +7,11 @@ describe("Primary real ticket and staging refund boundaries", () => {
 
   it("renders signed credential tokens as QR codes and hides them after revocation", () => {
     const source = fs.readFileSync(path.join(root, "src/app/primary/orders/[id]/page.tsx"), "utf8");
+    const card = fs.readFileSync(path.join(root, "src/app/primary/orders/[id]/ticket-display-card.tsx"), "utf8");
     expect(source).toContain("admission.reconstructToken(ticket.credential)");
     expect(source).toContain("QRCode.toDataURL(token");
-    expect(source).toContain('ticket.status !== "VOIDED"');
-    expect(source).toContain("TICKET REVOKED");
+    expect(card).toContain('status !== "VOIDED"');
+    expect(card).toContain("TICKET REVOKED");
   });
 
   it("keeps genuine refunds inside isolated Preview with Stripe test-key enforcement", () => {
@@ -27,6 +28,6 @@ describe("Primary real ticket and staging refund boundaries", () => {
     const route = fs.readFileSync(path.join(root, "src/app/api/primary/orders/[id]/refund/route.ts"), "utf8");
     expect(route).toContain("enforceOriginAndCsrf(req)");
     expect(route).toContain("requirePrimaryPilotBuyer(req)");
-    expect(route).toContain("orderId: id, buyerUserId: gate.user.id");
+    expect(route).toContain("orderId: id, requesterUserId: gate.user.id, buyerUserId: gate.user.id");
   });
 });

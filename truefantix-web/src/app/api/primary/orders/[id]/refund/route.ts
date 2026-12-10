@@ -13,7 +13,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   if (!gate.ok) return gate.res;
   try {
     const { id } = await context.params;
-    const result = await refundPaidPrimaryStagingOrder({ orderId: id, buyerUserId: gate.user.id });
+    const result = await refundPaidPrimaryStagingOrder({ orderId: id, requesterUserId: gate.user.id, buyerUserId: gate.user.id });
     return NextResponse.json({ ok: true, ...result }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "REFUND_FAILED" }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
