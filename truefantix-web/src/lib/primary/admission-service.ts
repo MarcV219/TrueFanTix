@@ -133,6 +133,10 @@ export class PrimaryAdmissionService {
     return { credentialId: credential.id, admissionTicketId: credential.admissionTicketId, eventId: credential.eventId, status: credential.ticket.status };
   }
 
+  reconstructToken(credential: { id: string; eventId: string; payloadVersion: number; keyId: string; issuedAt: Date }) {
+    return this.reconstruct(credential);
+  }
+
   verifyToken(token: string): Payload {
     const parts = token.split("."); if (parts.length !== 2) throw new PrimaryDomainError("INVALID_CREDENTIAL");
     const payload = parsePayload(parts[0]);

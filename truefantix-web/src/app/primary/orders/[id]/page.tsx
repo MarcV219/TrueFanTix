@@ -1,14 +1,35 @@
+import Image from "next/image";
+import QRCode from "qrcode";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getUserIdFromSessionCookie } from "@/lib/auth/session";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
+import { PrimaryAdmissionService, requirePrimaryAdmissionTestConfig } from "@/lib/primary/admission-service";
+import { StagingRefundButton } from "./staging-refund-button";
 
 export const dynamic = "force-dynamic";
 
 export default async function PrimaryOrderPage({ params }: { params: Promise<{ id: string }> }) {
-  try { const capability = requirePrimaryPreflight(); if (capability.environmentId !== "isolated-preview" || process.env.VERCEL_ENV !== "preview") notFound(); } catch { notFound(); }
+  let capability;
+  try { capability = requirePrimaryPreflight(); if (capability.environmentId !== "isolated-preview" || process.env.VERCEL_ENV !== "preview") notFound(); } catch { notFound(); }
   const userId = await getUserIdFromSessionCookie(); if (!userId) notFound(); const { id } = await params;
-  const order = await prisma.primaryOrder.findFirst({ where: { id, buyerUserId: userId }, include: { event: true, lines: true, paymentAttempt: true, admissionTickets: { include: { credential: true }, orderBy: { unitNumber: "asc" } } } });
+  const order = await prisma.primaryOrder.findFirst({ where: { id, buyerUserId: userId }, include: { event: true, lines: true, paymentAttempt: true, refunds: { orderBy: { createdAt: "desc" }, take: 1 }, admissionTickets: { include: { credential: true }, orderBy: { unitNumber: "asc" } } } });
   if (!order) notFound();
-  return <main className="mx-auto min-h-screen max-w-3xl px-5 py-10"><div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold">Isolated staging · Stripe test mode</div><h1 className="mt-6 text-3xl font-bold">Order status</h1><p className="mt-2 text-slate-600">{order.event.title}</p><div className="mt-6 grid gap-3 sm:grid-cols-3">{[["Order", order.status], ["Payment", order.paymentAttempt?.status ?? "NOT_STARTED"], ["Tickets", String(order.admissionTickets.length)]].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-100 p-4"><p className="text-xs text-slate-500">{label}</p><p className="font-bold">{value}</p></div>)}</div>{order.admissionTickets.length > 0 && <section className="mt-6 rounded-2xl border border-emerald-200 p-5"><h2 className="text-xl font-semibold">Admission tickets issued</h2>{order.admissionTickets.map((ticket) => <div key={ticket.id} className="mt-3 rounded-lg bg-emerald-50 p-4 text-sm"><strong>{order.lines[0]?.ticketTypeNameSnapshot} #{ticket.unitNumber}</strong><br />Status: {ticket.status}<br />Credential: {ticket.credential?.id}</div>)}</section>}<p className="mt-6 text-sm text-slate-500">If the payment was just submitted, refresh after Stripe’s test webhook is delivered.</p></main>;
+  const admission = new PrimaryAdmissionService(prisma, capability, requirePrimaryAdmissionTestConfig(capability));
+  const tickets = await Promise.all(order.admissionTickets.map(async (ticket) => {
+    if (!ticket.credential) return { ticket, qr: null };
+    const token = admission.reconstructToken(ticket.credential);
+    return { ticket, qr: await QRCode.toDataURL(token, { margin: 2, width: 320 }) };
+  }));
+  const latestRefund = order.refunds[0];
+  const canRefund = order.status === "PAID" && order.paymentAttempt?.status === "SUCCEEDED" && tickets.length > 0 && tickets.every(({ ticket }) => ticket.status === "ISSUED") && !latestRefund;
+  return <main className="mx-auto min-h-screen max-w-3xl px-5 py-10">
+    <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold">Isolated staging · Stripe test mode</div>
+    <h1 className="mt-6 text-3xl font-bold">Order status</h1><p className="mt-2 text-slate-600">{order.event.title}</p>
+    <div className="mt-6 grid gap-3 sm:grid-cols-3">{[["Order", order.status], ["Payment", order.paymentAttempt?.status ?? "NOT_STARTED"], ["Tickets", String(order.admissionTickets.length)]].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-100 p-4"><p className="text-xs text-slate-500">{label}</p><p className="font-bold">{value}</p></div>)}</div>
+    {latestRefund && <div className={`mt-6 rounded-xl border p-4 ${latestRefund.status === "SUCCEEDED" ? "border-emerald-200 bg-emerald-50" : "border-amber-300 bg-amber-50"}`}><p className="font-semibold">Refund: {latestRefund.status}</p><p className="text-sm">{(latestRefund.requestedAmountMinor / 100).toLocaleString("en-CA", { style: "currency", currency: latestRefund.currency })} · {latestRefund.finalityReason ?? latestRefund.reason}</p></div>}
+    {tickets.length > 0 && <section className="mt-6 rounded-2xl border border-emerald-200 p-5"><h2 className="text-xl font-semibold">Your scannable tickets</h2><p className="mt-1 text-sm text-slate-600">Each QR contains a signed, event-bound credential. Screenshots are accepted by the gate scanner until the ticket is checked in or revoked.</p><div className="mt-4 grid gap-4 sm:grid-cols-2">{tickets.map(({ ticket, qr }) => <article key={ticket.id} className={`rounded-xl border p-4 ${ticket.status === "VOIDED" ? "border-rose-200 bg-rose-50" : "border-emerald-200 bg-white"}`}><strong>{order.lines[0]?.ticketTypeNameSnapshot} #{ticket.unitNumber}</strong><p className="mt-1 text-sm">Status: <span className="font-bold">{ticket.status}</span></p>{qr && ticket.status !== "VOIDED" ? <Image className="mx-auto mt-3 h-auto max-w-full" src={qr} alt={`Scannable QR ticket ${ticket.unitNumber}`} width={320} height={320} unoptimized /> : <div className="mt-4 rounded-lg bg-rose-100 p-8 text-center font-bold text-rose-800">TICKET REVOKED</div>}<p className="mt-2 break-all text-[10px] text-slate-400">Credential {ticket.credential?.id}</p></article>)}</div></section>}
+    {canRefund && <StagingRefundButton orderId={order.id} />}
+    <p className="mt-6 text-sm text-slate-500">If the payment was just submitted, refresh after Stripe’s test webhook is delivered.</p>
+  </main>;
 }
