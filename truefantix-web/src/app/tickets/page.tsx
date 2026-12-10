@@ -312,6 +312,13 @@ function writeFilterQuery(params: BrowseFilters) {
   window.history.replaceState(window.history.state, "", url);
 }
 
+export function shouldRestorePrimaryStagingMode(
+  responseOk: boolean,
+  actor: unknown
+) {
+  return responseOk && Boolean(actor);
+}
+
 export default function TicketsPage() {
   const router = useRouter();
   const { t } = useLanguage();
@@ -339,7 +346,37 @@ export default function TicketsPage() {
   const [selectedSearchSuggestion, setSelectedSearchSuggestion] = useState<CatalogSuggestion | null>(null);
   const [showSearchSuggestions, setShowSearchSuggestions] = useState(false);
   const [primaryStagingEvents, setPrimaryStagingEvents] = useState<PrimaryStagingEvent[]>([]);
-  const [primaryStagingMode] = useState(() => getInitialQueryParam("primary") === "staging");
+  const [primaryStagingMode, setPrimaryStagingMode] = useState(
+    () => getInitialQueryParam("primary") === "staging"
+  );
+
+  useEffect(() => {
+    if (primaryStagingMode) return;
+    let active = true;
+
+    async function restorePrimaryStagingMode() {
+      try {
+        const response = await fetch("/api/staging/primary/session", { cache: "no-store" });
+        const body = await response.json();
+        if (active && shouldRestorePrimaryStagingMode(response.ok, body.actor)) {
+          const params = new URLSearchParams(window.location.search);
+          params.set("primary", "staging");
+          const query = params.toString();
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
+          );
+          setPrimaryStagingMode(true);
+        }
+      } catch {
+        // Ordinary ticket browsing remains unchanged when no staging session exists.
+      }
+    }
+
+    void restorePrimaryStagingMode();
+    return () => { active = false; };
+  }, [primaryStagingMode]);
 
   useEffect(() => {
     if (!primaryStagingMode) return;
