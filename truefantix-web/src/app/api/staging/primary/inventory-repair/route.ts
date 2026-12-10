@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePrimaryStagingConsole } from "@/lib/primary/staging-console";
 
 const EVENT_TITLE = "Synthetic Toronto Concert";
+const STUCK_RESERVATION_ID = "cmxge18pb000102o4w7ra1lyc";
 
 function matches(left: string | null, right: string) {
   const supplied = Buffer.from(left ?? "");
@@ -80,6 +81,47 @@ export async function GET(req: Request) {
     }));
 
     return NextResponse.json({ ok: true, event: { id: event.id, totalCapacity: event.totalCapacity }, reservations });
+  } catch (error) {
+    return NextResponse.json({ ok: false, code: error instanceof Error ? error.message : "UNKNOWN" }, { status: 400 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    requirePrimaryStagingConsole();
+    const token = process.env.PRIMARY_STAGING_CONSOLE_ACCESS_TOKEN?.trim() ?? "";
+    if (process.env.VERCEL_ENV !== "preview" || token.length < 32 || !matches(req.headers.get("x-staging-repair-token"), token)) {
+      return NextResponse.json({ ok: false }, { status: 404 });
+    }
+    const record = await prisma.primaryInventoryReservation.findUnique({
+      where: { id: STUCK_RESERVATION_ID },
+      select: {
+        status: true,
+        reconciliationAfter: true,
+        order: { select: { status: true, paymentAttempt: { select: { status: true, providerIntentId: true } } } },
+      },
+    });
+    const attempt = record?.order?.paymentAttempt;
+    if (
+      !record
+      || record.status !== "PAYMENT_COMMITTED"
+      || !record.reconciliationAfter
+      || record.reconciliationAfter >= new Date()
+      || record.order?.status !== "PAYMENT_PROCESSING"
+      || attempt?.status !== "PROCESSING"
+      || !attempt.providerIntentId
+    ) {
+      return NextResponse.json({ ok: false, code: "STATE_MISMATCH" }, { status: 409 });
+    }
+    const stripeKey = process.env.PRIMARY_STRIPE_SECRET_KEY?.trim() ?? "";
+    if (!stripeKey.startsWith("sk_test_")) return NextResponse.json({ ok: false, code: "TEST_STRIPE_REQUIRED" }, { status: 409 });
+    const stripe = new Stripe(stripeKey);
+    const intent = await stripe.paymentIntents.retrieve(attempt.providerIntentId);
+    if (intent.status !== "requires_payment_method") {
+      return NextResponse.json({ ok: false, code: "PROVIDER_STATE_MISMATCH", providerStatus: intent.status }, { status: 409 });
+    }
+    const cancelled = await stripe.paymentIntents.cancel(intent.id, { cancellation_reason: "abandoned" });
+    return NextResponse.json({ ok: true, providerStatus: cancelled.status });
   } catch (error) {
     return NextResponse.json({ ok: false, code: error instanceof Error ? error.message : "UNKNOWN" }, { status: 400 });
   }
