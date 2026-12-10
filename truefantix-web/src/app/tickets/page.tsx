@@ -333,6 +333,10 @@ export function shouldRestorePrimaryStagingMode(
   return responseOk && Boolean(actor);
 }
 
+export function isPrimaryBuyerSessionError(error: string | null) {
+  return error === "BUYER_SESSION_REQUIRED";
+}
+
 export default function TicketsPage() {
   const router = useRouter();
   const { t } = useLanguage();
@@ -1197,10 +1201,23 @@ export default function TicketsPage() {
 
           {error && (
             <div className="text-center py-12">
-              <p className="text-red-600 font-semibold">{error}</p>
-              <button onClick={() => window.location.reload()} className="mt-4 px-6 py-2 bg-blue-600 text-white rounded-lg">
-                Retry
-              </button>
+              <p className="text-red-600 font-semibold">
+                {isPrimaryBuyerSessionError(error)
+                  ? "Your isolated staging buyer session has ended. Restore it to continue testing official tickets."
+                  : error}
+              </p>
+              {isPrimaryBuyerSessionError(error) ? (
+                <a
+                  href="/staging/primary"
+                  className="mt-4 inline-block rounded-lg bg-blue-600 px-6 py-2 font-semibold text-white"
+                >
+                  Restore staging buyer session
+                </a>
+              ) : (
+                <button onClick={() => window.location.reload()} className="mt-4 px-6 py-2 bg-blue-600 text-white rounded-lg">
+                  Retry
+                </button>
+              )}
             </div>
           )}
 
