@@ -38,6 +38,10 @@ export async function GET() {
       include: {
         organizer: { select: { displayName: true } },
         ticketTypes: { where: { status: "ACTIVE" }, orderBy: { basePriceMinor: "asc" } },
+        reservations: {
+          where: { OR: [{ status: "PAYMENT_COMMITTED" }, { status: "HELD", expiresAt: { gt: new Date() } }] },
+          select: { ticketTypeId: true, quantity: true },
+        },
       },
       orderBy: [
         { startsAtLocal: "asc" },
@@ -82,6 +86,12 @@ export async function GET() {
       venueRegion: event.venueRegion,
       minimumPriceMinor: event.ticketTypes[0].basePriceMinor,
       currency: event.ticketTypes[0].currency.toUpperCase(),
+      availableQuantity: event.ticketTypes.reduce((total, ticketType) => {
+        const reserved = event.reservations
+          .filter((reservation) => reservation.ticketTypeId === ticketType.id)
+          .reduce((sum, reservation) => sum + reservation.quantity, 0);
+        return total + Math.max(0, ticketType.allocatedQuantity - reserved);
+      }, 0),
     }));
 
     return json({ ok: true, actor, events: catalog });

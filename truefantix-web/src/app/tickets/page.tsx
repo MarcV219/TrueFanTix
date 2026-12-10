@@ -8,6 +8,7 @@ import EventTicketGroupCard from "@/components/tickets/EventTicketGroupCard";
 import { fetchJson } from "@/lib/api-fetch";
 import {
   formatMoney,
+  getEventType,
   groupTicketsByEvent,
   inferCoordsFromCity,
   inferTicketCoords,
@@ -54,7 +55,20 @@ type PrimaryStagingEvent = {
   venueRegion: string;
   minimumPriceMinor: number;
   currency: string;
+  availableQuantity: number;
 };
+
+export function primaryEventKey(event: PrimaryStagingEvent) {
+  const normalize = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return [normalize(event.title), event.startsAt.slice(0, 10), normalize(event.venueName)].join("|");
+}
+
+export function resaleEventKey(ticket: Ticket) {
+  const normalize = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const parsed = new Date(ticket.date);
+  const day = Number.isNaN(parsed.getTime()) ? normalize(ticket.date) : parsed.toISOString().slice(0, 10);
+  return [normalize(ticket.title), day, normalize(ticket.venue)].join("|");
+}
 
 const DEFAULT_RADIUS_VALUE = "50";
 const DEFAULT_RADIUS_UNIT: RadiusUnit = "km";
@@ -692,6 +706,54 @@ export default function TicketsPage() {
     () => groupTicketsByEvent(sortedFilteredTickets),
     [sortedFilteredTickets]
   );
+  const filteredPrimaryEvents = React.useMemo(() => {
+    const query = normalizeSearchText(searchQuery);
+    return primaryStagingEvents.filter((event) => {
+      const searchable = normalizeSearchText(`${event.title} ${event.venueName} ${event.venueCity} ${event.venueRegion} ${event.category}`);
+      if (query && !searchable.includes(query)) return false;
+      if (eventType !== "all") {
+        const category = normalizeSearchText(event.category);
+        if (eventType === "concert" ? !category.includes("concert") && !normalizeSearchText(event.title).includes("concert") : !category.includes(normalizeSearchText(eventType))) return false;
+      }
+      const price = event.minimumPriceMinor / 100;
+      if (priceRange === "under50" && price >= 50) return false;
+      if (priceRange === "50to100" && (price < 50 || price >= 100)) return false;
+      if (priceRange === "100to200" && (price < 100 || price >= 200)) return false;
+      if (priceRange === "over200" && price < 200) return false;
+      if (priceTagFilter === "Below Face Value" || soldOutOnly) return false;
+      const eventDate = new Date(event.startsAt);
+      if (startDate && eventDate < new Date(`${startDate}T00:00:00`)) return false;
+      if (endDate && eventDate > new Date(`${endDate}T23:59:59.999`)) return false;
+      if (distanceCenter && radiusKm) {
+        const coords = inferCoordsFromCity(event.venueCity);
+        if (coords && !isTicketWithinRadius({ city: event.venueCity, venue: event.venueName }, distanceCenter, radiusKm)) return false;
+      }
+      return true;
+    });
+  }, [primaryStagingEvents, searchQuery, eventType, priceRange, priceTagFilter, soldOutOnly, startDate, endDate, distanceCenter, radiusKm]);
+  const unifiedEventGroups = React.useMemo(() => {
+    const byKey = new Map(filteredEventGroups.map((group) => [resaleEventKey(group.tickets[0]), { ...group, officialOffer: undefined as PrimaryStagingEvent | undefined }]));
+    for (const event of filteredPrimaryEvents) {
+      const key = primaryEventKey(event);
+      const existing = byKey.get(key);
+      if (existing) existing.officialOffer = event;
+      else {
+        const eventTypeInfo = getEventType(`${event.title} ${event.category}`);
+        const synthetic: Ticket = {
+          id: `primary:${event.id}`, title: event.title, date: event.startsAt, venue: event.venueName,
+          venueAddress: null, city: event.venueCity, province: event.venueRegion, country: "Canada", latitude: null, longitude: null,
+          section: null, row: null, seat: null, price: event.minimumPriceMinor / 100, currency: event.currency,
+          faceValue: event.minimumPriceMinor / 100, confirmedMaxListPriceCents: event.minimumPriceMinor, image: "", sellerId: "",
+          sellerName: event.organizerName, badges: [], rating: 0, reviews: 0, priceTag: "Face Value", eventType: eventTypeInfo.type,
+          eventTypeLabel: eventTypeInfo.label, isSoldOut: false, placeholderImage: eventTypeInfo.placeholder,
+          isAboveConfirmedFaceValue: false, isPastEvent: false, isValidationMismatch: false, isPriceUnconfirmed: false,
+          createdAt: null, updatedAt: null, verifiedAt: null,
+        };
+        byKey.set(key, { key, tickets: [synthetic], officialOffer: event });
+      }
+    }
+    return Array.from(byKey.values());
+  }, [filteredEventGroups, filteredPrimaryEvents]);
 
   const selectedTickets = React.useMemo(() => {
     const selected = new Set(selectedTicketIds);
@@ -1076,38 +1138,18 @@ export default function TicketsPage() {
       {/* Tickets Grid */}
       <section className="py-8 px-4 flex-1">
         <div className="max-w-7xl mx-auto">
-          {primaryStagingMode && (
-            <div className="mb-8">
-              <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-950">
-                Isolated staging · Primary purchases use test mode only · no real tickets or money
-              </div>
-              <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Primary tickets from organizers</h2>
-              <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">Buy directly from the event organizer.</p>
-              {primaryStagingEvents.length > 0 ? (
-                <div className="mt-5 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-                  {primaryStagingEvents.map((event) => (
-                    <Link key={event.id} href={`/primary/events/${encodeURIComponent(event.id)}`} className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm transition hover:border-blue-500 hover:shadow-md dark:bg-gray-800">
-                      <p className="text-xs font-bold uppercase tracking-wide text-blue-700">Primary · {event.category}</p>
-                      <h3 className="mt-1 text-xl font-semibold text-gray-950 dark:text-white">{event.title}</h3>
-                      <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">Presented by {event.organizerName}</p>
-                      <p className="mt-3 text-sm text-gray-900 dark:text-white">{new Date(event.startsAt).toLocaleString("en-CA", { dateStyle: "long", timeStyle: "short", timeZone: event.timezone })}</p>
-                      <p className="text-sm text-gray-900 dark:text-white">{event.venueName} · {event.venueCity}, {event.venueRegion}</p>
-                      <p className="mt-4 font-bold text-gray-950 dark:text-white">From {formatMoney(event.minimumPriceMinor / 100, event.currency)} {event.currency}</p>
-                    </Link>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-5 rounded-xl bg-gray-100 p-5 text-gray-700">No approved primary tickets are currently on sale.</p>
-              )}
+          {primaryStagingMode ? (
+            <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-950">
+              Isolated staging · Official and fan-resale tickets are shown together · test mode only · no real tickets or money
             </div>
-          )}
+          ) : null}
           <div className="mb-6">
             <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-gray-600 dark:text-gray-400">
                   {loading
                     ? t("Loading tickets...")
-                    : t(`${filteredEventGroups.length} event${filteredEventGroups.length !== 1 ? "s" : ""} • ${sortedFilteredTickets.length} ticket${sortedFilteredTickets.length !== 1 ? "s" : ""} available`)}
+                    : t(`${unifiedEventGroups.length} event${unifiedEventGroups.length !== 1 ? "s" : ""} • ${sortedFilteredTickets.length + filteredPrimaryEvents.reduce((sum, event) => sum + event.availableQuantity, 0)} tickets available`)}
                 </p>
                 <p className="text-sm font-semibold text-gray-900 dark:text-white">
                   {t(`${selectedTicketIds.length} selected · ${formatMoney(selectedTotal, selectedCurrency)} ${selectedCurrency} subtotal`)}
@@ -1162,7 +1204,7 @@ export default function TicketsPage() {
             </div>
           )}
 
-          {!loading && !error && sortedFilteredTickets.length === 0 && (
+          {!loading && !error && unifiedEventGroups.length === 0 && (
             <div className="text-center py-12">
               <p className="text-gray-600 text-lg">No tickets match your search.</p>
               <button onClick={clearFilters} className="mt-4 px-6 py-2 bg-blue-600 text-white rounded-lg">
@@ -1171,12 +1213,13 @@ export default function TicketsPage() {
             </div>
           )}
 
-          {!loading && !error && sortedFilteredTickets.length > 0 && (
+          {!loading && !error && unifiedEventGroups.length > 0 && (
             <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-              {filteredEventGroups.map((group) => (
+              {unifiedEventGroups.map((group) => (
                 <EventTicketGroupCard
                   key={group.key}
                   tickets={group.tickets}
+                  officialOffer={group.officialOffer}
                   selectedTicketIds={selectedTicketIds}
                   onToggleTicket={toggleTicketSelection}
                   onViewTicket={rememberReturnFilters}

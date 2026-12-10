@@ -35,12 +35,20 @@ function priceSummary(tickets: TicketCardView[]) {
 
 export default function EventTicketGroupCard<T extends TicketCardView>({
   tickets,
+  officialOffer,
   selectedTicketIds = [],
   onToggleTicket,
   onViewTicket,
   reasons = [],
 }: {
   tickets: T[];
+  officialOffer?: {
+    id: string;
+    organizerName: string;
+    availableQuantity: number;
+    minimumPriceMinor: number;
+    currency: string;
+  };
   selectedTicketIds?: string[];
   onToggleTicket?: (ticket: T) => void;
   onViewTicket?: () => void;
@@ -49,16 +57,24 @@ export default function EventTicketGroupCard<T extends TicketCardView>({
   const [expanded, setExpanded] = React.useState(false);
   const lead = tickets[0];
   if (!lead) return null;
+  const resaleTickets = tickets.filter((ticket) => !ticket.id.startsWith("primary:"));
 
   const venueLocation = [lead.venueAddress, lead.city, lead.province, lead.country].filter(Boolean).join(", ");
   const sectionCounts = Array.from(
-    tickets.reduce((counts, ticket) => {
+    resaleTickets.reduce((counts, ticket) => {
       const section = sectionLabel(ticket);
       counts.set(section, (counts.get(section) ?? 0) + 1);
       return counts;
     }, new Map<string, number>())
   ).sort((a, b) => b[1] - a[1]);
-  const selectedCount = tickets.filter((ticket) => selectedTicketIds.includes(ticket.id)).length;
+  const selectedCount = resaleTickets.filter((ticket) => selectedTicketIds.includes(ticket.id)).length;
+  const totalAvailable = resaleTickets.length + (officialOffer?.availableQuantity ?? 0);
+  const resaleCurrencies = new Set(resaleTickets.map((ticket) => ticket.currency));
+  const combinedPriceSummary = officialOffer
+    ? resaleCurrencies.size === 0 || (resaleCurrencies.size === 1 && resaleCurrencies.has(officialOffer.currency))
+      ? `From ${formatMoney(Math.min(officialOffer.minimumPriceMinor / 100, ...resaleTickets.map((ticket) => ticket.price)), officialOffer.currency)} ${officialOffer.currency}`
+      : `Official from ${formatMoney(officialOffer.minimumPriceMinor / 100, officialOffer.currency)} ${officialOffer.currency} • Resale ${priceSummary(resaleTickets)}`
+    : priceSummary(resaleTickets);
   const image = String(lead.dynamicImage || lead.image || lead.placeholderImage || DEFAULT_IMAGE);
   const imageSrc = image.startsWith("http://") || image.startsWith("https://") ? image : `${image}?v=2`;
 
@@ -94,10 +110,15 @@ export default function EventTicketGroupCard<T extends TicketCardView>({
 
         <div className="mb-4 min-h-[8.5rem] rounded-lg bg-blue-50 p-3 ring-1 ring-blue-100 dark:bg-blue-950/40 dark:ring-blue-900">
           <p className="font-extrabold text-[#064a93] dark:text-blue-300">
-            {tickets.length} {plural(tickets.length, "ticket")} available <span aria-hidden="true">•</span>{" "}
-            {tickets.length} {plural(tickets.length, "listing")}
+            {totalAvailable} {plural(totalAvailable, "ticket")} available
           </p>
-          <p className="mt-1 text-sm font-bold text-gray-900 dark:text-white">{priceSummary(tickets)}</p>
+          <p className="mt-1 text-sm font-bold text-gray-900 dark:text-white">
+            {combinedPriceSummary}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2 text-xs font-bold">
+            {officialOffer ? <span className="rounded-full bg-blue-700 px-2.5 py-1 text-white">Official tickets</span> : null}
+            {resaleTickets.length ? <span className="rounded-full bg-slate-200 px-2.5 py-1 text-slate-800 dark:bg-slate-700 dark:text-white">Fan resale</span> : null}
+          </div>
           <div className="mt-2 space-y-1 text-sm text-gray-700 dark:text-gray-300">
             {sectionCounts.slice(0, 3).map(([section, count]) => (
               <p key={section}>
@@ -132,7 +153,7 @@ export default function EventTicketGroupCard<T extends TicketCardView>({
           className="w-full rounded-lg bg-[#064a93] px-4 py-2.5 font-bold text-white transition hover:bg-blue-900"
           aria-expanded={expanded}
         >
-          {expanded ? "Hide tickets" : `View Tickets (${tickets.length})`}
+          {expanded ? "Hide tickets" : `View Tickets (${totalAvailable})`}
         </button>
 
         {selectedCount ? (
@@ -143,8 +164,23 @@ export default function EventTicketGroupCard<T extends TicketCardView>({
 
         {expanded ? (
           <div className="mt-4 space-y-3 border-t border-gray-200 pt-4 dark:border-gray-700">
-            <p className="text-sm font-bold text-gray-900 dark:text-white">Listings, lowest price first</p>
-            {tickets.map((ticket) => {
+            <p className="text-sm font-bold text-gray-900 dark:text-white">Ticket options</p>
+            {officialOffer ? (
+              <div className="rounded-lg border border-blue-300 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-950/40">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-gray-900 dark:text-white">Official ticket</p>
+                    <p className="text-xs text-gray-600 dark:text-gray-300">Sold by {officialOffer.organizerName} · {officialOffer.availableQuantity} available</p>
+                  </div>
+                  <p className="shrink-0 font-extrabold text-gray-900 dark:text-white">From {formatMoney(officialOffer.minimumPriceMinor / 100, officialOffer.currency)} {officialOffer.currency}</p>
+                </div>
+                <Link href={`/primary/events/${encodeURIComponent(officialOffer.id)}`} className="mt-3 block w-full rounded-md bg-[#064a93] px-3 py-2 text-center text-sm font-bold text-white hover:bg-blue-900">
+                  View official tickets
+                </Link>
+              </div>
+            ) : null}
+            {resaleTickets.length ? <p className="text-sm font-bold text-gray-900 dark:text-white">Fan resale · lowest price first</p> : null}
+            {resaleTickets.map((ticket) => {
               const selected = selectedTicketIds.includes(ticket.id);
               const seatDetails = [
                 ticket.section ? `Section ${ticket.section}` : null,
