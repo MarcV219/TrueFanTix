@@ -19,7 +19,7 @@ export default async function PrimaryOrderPage({ params }: { params: Promise<{ i
   if (!order) notFound();
   const admission = new PrimaryAdmissionService(prisma, capability, requirePrimaryAdmissionTestConfig(capability));
   const tickets = await Promise.all(order.admissionTickets.map(async (ticket) => {
-    if (!ticket.credential) return { ticket, qr: null };
+    if (!ticket.credential || ticket.status === "VOIDED") return { ticket, qr: null };
     const token = admission.reconstructToken(ticket.credential);
     return { ticket, qr: await QRCode.toDataURL(token, { margin: 2, width: 320 }) };
   }));

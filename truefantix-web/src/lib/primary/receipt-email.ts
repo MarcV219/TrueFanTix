@@ -10,7 +10,11 @@ export async function sendPrimaryOrderReceipt(orderId: string): Promise<EmailSen
   // Reserved .invalid personas prove the template and trigger without sending
   // synthetic QA mail into a real inbox or polluting provider reputation.
   if (isPrimaryStagingSyntheticEmail(order.buyer.email)) return { ok: true, provider: "CONSOLE", providerResult: "SYNTHETIC_RECIPIENT_SUPPRESSED", suppressed: true };
-  const origin = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_ORIGIN || "https://truefantix.com").replace(/\/$/, "");
+  const origin = (process.env.PRIMARY_STAGING_PUBLIC_ORIGIN
+    || (process.env.VERCEL_ENV === "preview" ? "https://truefantix-staging-preview.vercel.app" : undefined)
+    || process.env.NEXT_PUBLIC_APP_URL
+    || process.env.APP_ORIGIN
+    || "https://truefantix.com").replace(/\/$/, "");
   const walletUrl = `${origin}/primary/tickets`;
   const total = (order.grossTotalMinor / 100).toLocaleString("en-CA", { style: "currency", currency: order.currency });
   const when = new Intl.DateTimeFormat("en-CA", { dateStyle: "full", timeStyle: "short", timeZone: order.event.timezone }).format(order.event.startsAtLocal);

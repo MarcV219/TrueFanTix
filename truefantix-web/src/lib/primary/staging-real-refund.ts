@@ -86,7 +86,13 @@ export async function refundPaidPrimaryStagingOrder(input: { orderId: string; re
       where: { id: input.orderId, ...(input.buyerUserId ? { buyerUserId: input.buyerUserId } : { organizerId: input.authorizedOrganizerId }) },
       include: {
         paymentAttempt: true,
-        admissionTickets: { include: { credential: true }, orderBy: { unitNumber: "asc" } },
+        admissionTickets: {
+          include: {
+            credential: true,
+            refundItems: { include: { refund: { select: { status: true } } } },
+          },
+          orderBy: { unitNumber: "asc" },
+        },
         refunds: { where: { requestKey }, include: { items: { select: { admissionTicketId: true } }, attempts: { orderBy: { ordinal: "asc" } } } },
       },
     });
@@ -94,7 +100,10 @@ export async function refundPaidPrimaryStagingOrder(input: { orderId: string; re
     const existing = order.refunds[0];
     if (existing) return { order, selectedTicketIds: existing.items.map((item) => item.admissionTicketId), refund: existing, attempt: existing.attempts[0] };
     if (order.status !== "PAID" || order.paymentAttempt?.status !== "SUCCEEDED" || !order.paymentAttempt.providerIntentId) throw new PrimaryDomainError("ORDER_NOT_REFUNDABLE");
-    const selectedTickets = order.admissionTickets.filter((ticket) => ticket.status === "ISSUED" && ticket.credential && (!requestedTicketIds.length || requestedTicketIds.includes(ticket.id)));
+    const selectedTickets = order.admissionTickets.filter((ticket) => {
+      const refundInFlight = ticket.refundItems.some((item) => ["REQUESTED", "PROVIDER_PENDING", "RECONCILIATION_REQUIRED", "SUCCEEDED"].includes(item.refund.status));
+      return ticket.status === "ISSUED" && ticket.credential && !refundInFlight && (!requestedTicketIds.length || requestedTicketIds.includes(ticket.id));
+    });
     if (!selectedTickets.length || (requestedTicketIds.length && selectedTickets.length !== requestedTicketIds.length)) throw new PrimaryDomainError("ORDER_TICKETS_NOT_REFUNDABLE");
 
     await tx.$queryRaw`SELECT materialize_primary_purchase_allocations(${order.id})`;
