@@ -10,12 +10,18 @@ describe("Primary organizer operations workspace", () => {
     const route = read("src/app/api/staging/primary/operations/route.ts");
     expect(route).toContain("requirePrimaryStagingConsole");
     expect(route).toContain("STAGING_ORGANIZER_EMAIL");
+    expect(route).toContain("const current = await access();");
+    expect(route).toContain("ORGANIZER_SESSION_REQUIRED");
+    expect(route).toContain("where: { userId: current.actor.id, status: \"ACTIVE\" }");
     expect(route).toContain("enforceOriginAndCsrf");
     expect(route).toContain('Cache-Control", "private, no-store"');
     expect(route).not.toContain("token: result.token");
     expect(route).not.toContain("tokenHash: true");
     expect(route).not.toContain("payloadJson: true");
     expect(route).not.toContain("lastError: true");
+    expect(route).not.toContain("primaryOutboxMessage.update");
+    expect(route).not.toContain("primaryOutboxMessage.create");
+    expect(route).not.toContain("primaryOutboxMessage.delete");
     expect(route).toContain("availableAt: true");
     expect(route).toContain("deliveredAt: true");
   });
@@ -32,14 +38,24 @@ describe("Primary organizer operations workspace", () => {
     expect(page).toContain("Next eligible delivery");
   });
 
-  it("summarizes outbox recovery without retrying or exposing payload/error data", () => {
-    expect(summarizePrimaryOutboxRecovery({ status: "DELIVERED", attempts: 1, availableAt: "2026-12-11T00:00:00.000Z" })).toMatchObject({ label: "Delivered", needsReview: false });
-    expect(summarizePrimaryOutboxRecovery({ status: "PENDING", attempts: 2, availableAt: "2026-12-11T00:00:00.000Z" })).toMatchObject({ label: "Retry scheduled", needsReview: false });
-    expect(summarizePrimaryOutboxRecovery({ status: "FAILED", attempts: 3, availableAt: "2026-12-11T00:00:00.000Z" })).toMatchObject({ label: "Manual recovery review required", needsReview: true });
+  it.each([
+    ["PENDING", 0, "Queued", false],
+    ["PENDING", 1, "Retry scheduled", false],
+    ["PROCESSING", 1, "Processing", false],
+    ["DELIVERED", 1, "Delivered", false],
+    ["FAILED", 3, "Manual recovery review required", true],
+    ["UNRECOGNIZED", 0, "Manual recovery review required", true],
+  ])("summarizes the safe %s outbox lifecycle state", (status, attempts, label, needsReview) => {
+    expect(summarizePrimaryOutboxRecovery({ status, attempts, availableAt: "2026-12-11T00:00:00.000Z" })).toMatchObject({ label, needsReview });
+  });
+
+  it("keeps recovery descriptive and free of payloads, provider errors, and mutations", () => {
     const source = read("src/lib/primary/outbox-recovery.ts");
     expect(source).toContain("never retries or changes a");
     expect(source).not.toContain("lastError");
     expect(source).not.toContain("payloadJson");
+    expect(source).not.toContain(".update(");
+    expect(source).not.toContain(".create(");
   });
 
   it("exports only authorized organizer attendee and sales records without caching", () => {
