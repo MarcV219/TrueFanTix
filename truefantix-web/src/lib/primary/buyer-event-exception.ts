@@ -2,6 +2,7 @@ export type PrimaryBuyerEventException = {
   code: "CANCELLATION_REQUESTED" | "CANCELLATION_ACTIVE" | "CANCELLATION_REFUNDING" | "CANCELLATION_RECONCILIATION_REQUIRED" | "CANCELLATION_RESOLVED";
   title: string;
   message: string;
+  blocksAdmission: boolean;
   blocksManualRefund: boolean;
 };
 
@@ -36,6 +37,7 @@ export function getPrimaryBuyerEventException(status: string | null | undefined)
         code: "CANCELLATION_REQUESTED",
         title: "Cancellation review requested",
         message: "The organizer has requested a cancellation review. Your current ticket and refund statuses remain the source of truth while the review is pending.",
+        blocksAdmission: false,
         blocksManualRefund: false,
       };
     case "ACTIVE":
@@ -43,6 +45,7 @@ export function getPrimaryBuyerEventException(status: string | null | undefined)
         code: "CANCELLATION_ACTIVE",
         title: "Event cancellation active",
         message: "Entry is unavailable while the cancellation is active. The organizer is preparing the recorded cancellation outcome.",
+        blocksAdmission: true,
         blocksManualRefund: true,
       };
     case "REFUNDING":
@@ -50,6 +53,7 @@ export function getPrimaryBuyerEventException(status: string | null | undefined)
         code: "CANCELLATION_REFUNDING",
         title: "Cancellation refund processing",
         message: "Cancellation refunds are being processed. Do not rely on the ticket for entry while this exception is unresolved.",
+        blocksAdmission: true,
         blocksManualRefund: true,
       };
     case "RECONCILIATION_REQUIRED":
@@ -57,6 +61,7 @@ export function getPrimaryBuyerEventException(status: string | null | undefined)
         code: "CANCELLATION_RECONCILIATION_REQUIRED",
         title: "Cancellation needs reconciliation",
         message: "The recorded cancellation outcome needs organizer reconciliation. Contact the organizer with the order reference for support.",
+        blocksAdmission: true,
         blocksManualRefund: true,
       };
     case "RESOLVED":
@@ -64,6 +69,7 @@ export function getPrimaryBuyerEventException(status: string | null | undefined)
         code: "CANCELLATION_RESOLVED",
         title: "Cancellation resolved",
         message: "The cancellation workflow is resolved. Review the latest refund and ticket status on this order for the recorded outcome.",
+        blocksAdmission: false,
         blocksManualRefund: false,
       };
     default:

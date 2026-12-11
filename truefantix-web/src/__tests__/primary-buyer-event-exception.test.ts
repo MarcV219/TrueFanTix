@@ -6,11 +6,11 @@ describe("primary buyer event exception lifecycle", () => {
   it("projects only the existing cancellation states and blocks manual refunds for unresolved active exceptions", () => {
     expect(getPrimaryBuyerEventException(null)).toBeNull();
     expect(getPrimaryBuyerEventException("POSTPONED")).toBeNull();
-    expect(getPrimaryBuyerEventException("REQUESTED")).toMatchObject({ code: "CANCELLATION_REQUESTED", blocksManualRefund: false });
-    expect(getPrimaryBuyerEventException("ACTIVE")).toMatchObject({ code: "CANCELLATION_ACTIVE", blocksManualRefund: true });
-    expect(getPrimaryBuyerEventException("REFUNDING")).toMatchObject({ code: "CANCELLATION_REFUNDING", blocksManualRefund: true });
-    expect(getPrimaryBuyerEventException("RECONCILIATION_REQUIRED")).toMatchObject({ code: "CANCELLATION_RECONCILIATION_REQUIRED", blocksManualRefund: true });
-    expect(getPrimaryBuyerEventException("RESOLVED")).toMatchObject({ code: "CANCELLATION_RESOLVED", blocksManualRefund: false });
+    expect(getPrimaryBuyerEventException("REQUESTED")).toMatchObject({ code: "CANCELLATION_REQUESTED", blocksAdmission: false, blocksManualRefund: false });
+    expect(getPrimaryBuyerEventException("ACTIVE")).toMatchObject({ code: "CANCELLATION_ACTIVE", blocksAdmission: true, blocksManualRefund: true });
+    expect(getPrimaryBuyerEventException("REFUNDING")).toMatchObject({ code: "CANCELLATION_REFUNDING", blocksAdmission: true, blocksManualRefund: true });
+    expect(getPrimaryBuyerEventException("RECONCILIATION_REQUIRED")).toMatchObject({ code: "CANCELLATION_RECONCILIATION_REQUIRED", blocksAdmission: true, blocksManualRefund: true });
+    expect(getPrimaryBuyerEventException("RESOLVED")).toMatchObject({ code: "CANCELLATION_RESOLVED", blocksAdmission: false, blocksManualRefund: false });
   });
 
   it.each(["ACTIVE", "REFUNDING", "RECONCILIATION_REQUIRED"])("hides the manual refund control for %s", (status) => {
@@ -48,8 +48,17 @@ describe("primary buyer event exception lifecycle", () => {
     const page = fs.readFileSync(path.join(process.cwd(), "src/app/primary/orders/[id]/page.tsx"), "utf8");
     expect(page).toContain("getPrimaryBuyerEventException");
     expect(page).toContain("canShowPrimaryManualRefund");
+    expect(page).toContain("eventException?.blocksAdmission");
+    expect(page).toContain('ticket.status === "VOIDED" || eventException?.blocksAdmission');
     expect(page).toContain("cancellations: { orderBy: { createdAt: \"desc\" }, take: 1 }");
     expect(page).toContain("Event exception");
     expect(page).not.toContain("/api/primary/events/");
+  });
+
+  it("does not render a QR or revocation claim while admission is temporarily blocked", () => {
+    const card = fs.readFileSync(path.join(process.cwd(), "src/app/primary/orders/[id]/ticket-display-card.tsx"), "utf8");
+    expect(card).toContain("!admissionBlocked && status !== \"VOIDED\" && !!qr");
+    expect(card).toContain("ADMISSION TEMPORARILY UNAVAILABLE");
+    expect(card).toContain("TICKET REVOKED");
   });
 });
