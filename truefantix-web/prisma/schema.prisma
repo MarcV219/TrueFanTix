@@ -221,6 +221,43 @@ enum PrimaryTicketTypeStatus {
   INACTIVE
 }
 
+// Additive reserved-seating foundation. These values intentionally do not
+// participate in the current GA reservation or checkout lifecycle.
+enum PrimaryVenueLayoutStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum PrimaryVenueSectionKind {
+  RESERVED_SEATING
+  GENERAL_ADMISSION
+}
+
+enum PrimaryVenueInventoryStatus {
+  ACTIVE
+  BLOCKED
+  PRODUCTION_KILLED
+}
+
+enum PrimaryEventLayoutSnapshotStatus {
+  BOUND
+}
+
+enum PrimaryEventSeatStatus {
+  AVAILABLE
+  HELD
+  SOLD
+  BLOCKED
+  PRODUCTION_KILLED
+}
+
+enum PrimaryEventPriceTierStatus {
+  ACTIVE
+  INACTIVE
+  RETIRED
+}
+
 enum PrimaryInventoryReservationStatus {
   HELD
   PAYMENT_COMMITTED
@@ -499,6 +536,7 @@ model PrimaryOrganizer {
   memberships    PrimaryOrganizerMembership[]
   invitations    PrimaryOrganizerInvitation[]
   events         PrimaryEvent[]
+  venueLayouts   PrimaryVenueLayout[]
   auditEvents    PrimaryAuditEvent[]
   outboxMessages PrimaryOutboxMessage[]
 
@@ -593,6 +631,10 @@ model PrimaryEvent {
   cancellations     PrimaryEventCancellation[]
   refundObligations PrimaryRefundObligation[]
   revocations       PrimaryAdmissionRevocation[]
+  layoutSnapshot    PrimaryEventLayoutSnapshot?
+  seatInventory     PrimaryEventSeatInventory[]
+  gaZoneInventory   PrimaryEventGaZoneInventory[]
+  priceTiers        PrimaryEventPriceTier[]
 
   @@unique([id, organizerId])
   @@index([organizerId])
@@ -618,9 +660,242 @@ model PrimaryTicketType {
   event        PrimaryEvent                  @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Cascade)
   reservations PrimaryInventoryReservation[]
   orderLines   PrimaryOrderLine[]
+  priceTiers   PrimaryEventPriceTier[]
 
   @@unique([id, organizerId, eventId])
   @@index([organizerId, eventId, status])
+}
+
+model PrimaryVenueLayout {
+  id                String                   @id @default(cuid())
+  organizerId       String
+  name              String
+  version           Int
+  status            PrimaryVenueLayoutStatus @default(DRAFT)
+  configurationJson Json
+  configurationHash String
+  publishedAt       DateTime?
+  archivedAt        DateTime?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+
+  organizer      PrimaryOrganizer             @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  sections       PrimaryVenueSection[]
+  eventSnapshots PrimaryEventLayoutSnapshot[]
+
+  @@unique([id, organizerId])
+  @@unique([organizerId, name, version])
+  @@index([organizerId, status, createdAt])
+}
+
+model PrimaryVenueSection {
+  id          String                  @id @default(cuid())
+  organizerId String
+  layoutId    String
+  code        String
+  name        String
+  kind        PrimaryVenueSectionKind
+  sortOrder   Int
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+
+  layout   PrimaryVenueLayout          @relation(fields: [layoutId, organizerId], references: [id, organizerId], onDelete: Cascade)
+  rows     PrimaryVenueRow[]
+  seats    PrimaryVenueSeat[]
+  gaZones  PrimaryVenueGaZone[]
+
+  @@unique([id, organizerId, layoutId])
+  @@unique([id, organizerId])
+  @@unique([layoutId, code])
+  @@unique([layoutId, sortOrder])
+  @@index([organizerId, layoutId, kind])
+}
+
+model PrimaryVenueRow {
+  id          String   @id @default(cuid())
+  organizerId String
+  layoutId    String
+  sectionId   String
+  code        String
+  label       String
+  sortOrder   Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  section PrimaryVenueSection @relation(fields: [sectionId, organizerId, layoutId], references: [id, organizerId, layoutId], onDelete: Cascade)
+  seats   PrimaryVenueSeat[]
+
+  @@unique([id, organizerId, layoutId, sectionId])
+  @@unique([sectionId, code])
+  @@unique([sectionId, sortOrder])
+  @@index([organizerId, layoutId, sectionId])
+}
+
+model PrimaryVenueSeat {
+  id               String                       @id @default(cuid())
+  organizerId      String
+  layoutId         String
+  sectionId        String
+  rowId            String
+  code             String
+  label            String
+  sortOrder        Int
+  accessibility    Boolean                      @default(false)
+  companionAllowed Boolean                      @default(false)
+  isAisle          Boolean                      @default(false)
+  obstructedView   Boolean                      @default(false)
+  status           PrimaryVenueInventoryStatus  @default(ACTIVE)
+  blockedReason    String?
+  killedAt         DateTime?
+  createdAt        DateTime                     @default(now())
+  updatedAt        DateTime                     @updatedAt
+
+  section        PrimaryVenueSection       @relation(fields: [sectionId, organizerId, layoutId], references: [id, organizerId, layoutId], onDelete: Cascade)
+  row            PrimaryVenueRow           @relation(fields: [rowId, organizerId, layoutId, sectionId], references: [id, organizerId, layoutId, sectionId], onDelete: Cascade)
+  eventInventory PrimaryEventSeatInventory[]
+
+  @@unique([id, organizerId, layoutId])
+  @@unique([id, organizerId])
+  @@unique([layoutId, code])
+  @@unique([rowId, code])
+  @@unique([rowId, sortOrder])
+  @@index([organizerId, layoutId, sectionId, status])
+}
+
+model PrimaryVenueGaZone {
+  id            String                      @id @default(cuid())
+  organizerId   String
+  layoutId      String
+  sectionId     String
+  code          String
+  name          String
+  capacity      Int
+  accessibility Boolean                     @default(false)
+  status        PrimaryVenueInventoryStatus @default(ACTIVE)
+  blockedReason String?
+  killedAt      DateTime?
+  createdAt     DateTime                    @default(now())
+  updatedAt     DateTime                    @updatedAt
+
+  section        PrimaryVenueSection         @relation(fields: [sectionId, organizerId, layoutId], references: [id, organizerId, layoutId], onDelete: Cascade)
+  eventInventory PrimaryEventGaZoneInventory[]
+
+  @@unique([id, organizerId, layoutId])
+  @@unique([id, organizerId])
+  @@unique([layoutId, code])
+  @@index([organizerId, layoutId, sectionId, status])
+}
+
+model PrimaryEventLayoutSnapshot {
+  id                      String                         @id @default(cuid())
+  organizerId             String
+  eventId                 String
+  venueLayoutId           String
+  sourceLayoutName        String
+  sourceLayoutVersion     Int
+  sourceConfigurationHash String
+  configurationJson       Json
+  status                  PrimaryEventLayoutSnapshotStatus @default(BOUND)
+  boundAt                 DateTime                       @default(now())
+  createdAt               DateTime                       @default(now())
+
+  event       PrimaryEvent       @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  venueLayout PrimaryVenueLayout @relation(fields: [venueLayoutId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  seats       PrimaryEventSeatInventory[]
+  gaZones     PrimaryEventGaZoneInventory[]
+  priceTiers  PrimaryEventPriceTier[]
+
+  @@unique([eventId])
+  @@unique([eventId, organizerId])
+  @@unique([id, organizerId, eventId])
+  @@unique([id, organizerId, eventId, venueLayoutId])
+  @@index([organizerId, venueLayoutId, boundAt])
+}
+
+model PrimaryEventPriceTier {
+  id               String                      @id @default(cuid())
+  organizerId      String
+  eventId          String
+  layoutSnapshotId String
+  ticketTypeId     String?
+  code             String
+  name             String
+  currency         String
+  faceValueMinor   Int
+  status           PrimaryEventPriceTierStatus @default(ACTIVE)
+  createdAt        DateTime                    @default(now())
+  updatedAt        DateTime                    @updatedAt
+
+  event          PrimaryEvent               @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  snapshot       PrimaryEventLayoutSnapshot @relation(fields: [layoutSnapshotId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
+  ticketType     PrimaryTicketType?         @relation(fields: [ticketTypeId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
+  seatInventory  PrimaryEventSeatInventory[]
+  gaZoneInventory PrimaryEventGaZoneInventory[]
+
+  @@unique([id, organizerId, eventId, layoutSnapshotId])
+  @@unique([eventId, code])
+  @@index([organizerId, eventId, status])
+  @@index([ticketTypeId])
+}
+
+model PrimaryEventSeatInventory {
+  id               String                 @id @default(cuid())
+  organizerId      String
+  eventId          String
+  layoutSnapshotId String
+  venueSeatId      String
+  priceTierId      String?
+  sectionCode      String
+  rowCode          String
+  seatCode         String
+  label            String
+  accessibility    Boolean                @default(false)
+  companionAllowed Boolean                @default(false)
+  isAisle          Boolean                @default(false)
+  obstructedView   Boolean                @default(false)
+  status           PrimaryEventSeatStatus @default(AVAILABLE)
+  blockedReason    String?
+  killedAt         DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  event     PrimaryEvent               @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  snapshot  PrimaryEventLayoutSnapshot @relation(fields: [layoutSnapshotId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
+  venueSeat PrimaryVenueSeat           @relation(fields: [venueSeatId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  priceTier PrimaryEventPriceTier?     @relation(fields: [priceTierId, organizerId, eventId, layoutSnapshotId], references: [id, organizerId, eventId, layoutSnapshotId], onDelete: Restrict)
+
+  @@unique([id, organizerId, eventId, layoutSnapshotId])
+  @@unique([eventId, venueSeatId])
+  @@unique([eventId, sectionCode, rowCode, seatCode])
+  @@index([organizerId, eventId, status])
+  @@index([priceTierId, status])
+}
+
+model PrimaryEventGaZoneInventory {
+  id               String                 @id @default(cuid())
+  organizerId      String
+  eventId          String
+  layoutSnapshotId String
+  venueGaZoneId    String
+  priceTierId      String?
+  sectionCode      String
+  zoneCode         String
+  capacity         Int
+  status           PrimaryEventSeatStatus @default(AVAILABLE)
+  blockedReason    String?
+  killedAt         DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  event       PrimaryEvent               @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  snapshot    PrimaryEventLayoutSnapshot @relation(fields: [layoutSnapshotId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
+  venueGaZone PrimaryVenueGaZone         @relation(fields: [venueGaZoneId, organizerId], references: [id, organizerId], onDelete: Restrict)
+  priceTier   PrimaryEventPriceTier?     @relation(fields: [priceTierId, organizerId, eventId, layoutSnapshotId], references: [id, organizerId, eventId, layoutSnapshotId], onDelete: Restrict)
+
+  @@unique([eventId, venueGaZoneId])
+  @@unique([eventId, sectionCode, zoneCode])
+  @@index([organizerId, eventId, status])
+  @@index([priceTierId, status])
 }
 
 model PrimaryInventoryReservation {
