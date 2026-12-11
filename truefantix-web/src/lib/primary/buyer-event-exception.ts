@@ -6,6 +6,25 @@ export type PrimaryBuyerEventException = {
 };
 
 /**
+ * Evaluates whether the existing buyer refund control can be displayed.
+ *
+ * This guard only evaluates the modeled cancellation lifecycle. A
+ * postponement or reschedule workflow must be modeled in the Primary domain
+ * before it can define buyer refund behavior.
+ */
+export function canShowPrimaryManualRefund(input: {
+  orderStatus: string;
+  paymentStatus: string | null | undefined;
+  ticketStatuses: readonly string[];
+  exception: PrimaryBuyerEventException | null;
+}): boolean {
+  return input.orderStatus === "PAID"
+    && input.paymentStatus === "SUCCEEDED"
+    && input.ticketStatuses.some((status) => status === "ISSUED")
+    && !input.exception?.blocksManualRefund;
+}
+
+/**
  * Buyer-facing, read-only projection of the existing Primary cancellation
  * lifecycle. Postponement and reschedule are deliberately absent because the
  * Primary domain does not model either exception yet.

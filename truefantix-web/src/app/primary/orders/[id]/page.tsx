@@ -6,7 +6,7 @@ import { getUserIdFromSessionCookie } from "@/lib/auth/session";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryAdmissionService, requirePrimaryAdmissionTestConfig } from "@/lib/primary/admission-service";
 import { getPrimaryBuyerSupportLifecycle } from "@/lib/primary/buyer-support-lifecycle";
-import { getPrimaryBuyerEventException } from "@/lib/primary/buyer-event-exception";
+import { canShowPrimaryManualRefund, getPrimaryBuyerEventException } from "@/lib/primary/buyer-event-exception";
 import { StagingRefundButton } from "./staging-refund-button";
 import { TicketDisplayCard } from "./ticket-display-card";
 
@@ -27,7 +27,7 @@ export default async function PrimaryOrderPage({ params }: { params: Promise<{ i
   }));
   const latestRefund = order.refunds[0];
   const eventException = getPrimaryBuyerEventException(order.event.cancellations[0]?.status);
-  const canRefund = order.status === "PAID" && order.paymentAttempt?.status === "SUCCEEDED" && tickets.some(({ ticket }) => ticket.status === "ISSUED") && !eventException?.blocksManualRefund;
+  const canRefund = canShowPrimaryManualRefund({ orderStatus: order.status, paymentStatus: order.paymentAttempt?.status, ticketStatuses: tickets.map(({ ticket }) => ticket.status), exception: eventException });
   const support = getPrimaryBuyerSupportLifecycle({ orderStatus: order.status, paymentStatus: order.paymentAttempt?.status, refundStatus: latestRefund?.status, ticketStatuses: tickets.map(({ ticket }) => ticket.status) });
   return <main className="mx-auto min-h-screen max-w-3xl px-5 py-10">
     <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold">Isolated staging · Stripe test mode</div>
