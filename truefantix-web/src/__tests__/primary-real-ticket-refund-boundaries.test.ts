@@ -20,6 +20,8 @@ describe("Primary real ticket and staging refund boundaries", () => {
     expect(source).toContain('process.env.VERCEL_ENV !== "preview"');
     expect(source).toContain("requirePrimaryStripeTestConfig(capability)");
     expect(source).toContain("stripe.refunds.create");
+    expect(source).toContain("assertPrimaryRefundProviderReconciliation");
+    expect(source).toContain("expectedPaymentIntentId: refund.payment.providerIntentId");
     expect(source).toContain('status: "VOIDED"');
     expect(source).toContain('status: "RELEASED"');
   });

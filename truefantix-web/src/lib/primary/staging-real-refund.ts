@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePrimaryPreflight } from "./config";
 import { requirePrimaryStripeTestConfig } from "./payment-service";
 import { PrimaryDomainError } from "./organizer-service";
+import { assertPrimaryRefundProviderReconciliation } from "./refund-reconciliation";
 
 const POLICY_ID = "primary-refund-policy-v1";
 const REASON = "Buyer-requested isolated staging QA refund.";
@@ -28,9 +29,9 @@ export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, prov
   assertStagingBoundary();
   const refundId = provider.metadata?.primaryRefundId;
   if (!refundId) throw new PrimaryDomainError("REFUND_METADATA_REQUIRED");
-  const refund = await prisma.primaryRefund.findUnique({ where: { id: refundId }, include: { attempts: { orderBy: { ordinal: "desc" }, take: 1 } } });
+  const refund = await prisma.primaryRefund.findUnique({ where: { id: refundId }, include: { payment: { select: { providerIntentId: true } }, attempts: { orderBy: { ordinal: "desc" }, take: 1 } } });
   const attempt = refund?.attempts[0]; if (!refund || !attempt) throw new PrimaryDomainError("REFUND_ATTEMPT_NOT_FOUND");
-  if (provider.amount !== refund.requestedAmountMinor || provider.currency.toUpperCase() !== refund.currency) throw new PrimaryDomainError("REFUND_PROVIDER_MISMATCH");
+  assertPrimaryRefundProviderReconciliation({ providerAmount: provider.amount, providerCurrency: provider.currency, providerPaymentIntent: provider.payment_intent, requestedAmountMinor: refund.requestedAmountMinor, currency: refund.currency, expectedPaymentIntentId: refund.payment.providerIntentId });
   const payload = providerPayload(provider); const evidenceDigest = digest(payload);
   if (provider.status !== "succeeded") {
     await prisma.$transaction(async (tx) => {
