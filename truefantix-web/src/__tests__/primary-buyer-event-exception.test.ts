@@ -61,4 +61,17 @@ describe("primary buyer event exception lifecycle", () => {
     expect(card).toContain("ADMISSION TEMPORARILY UNAVAILABLE");
     expect(card).toContain("TICKET REVOKED");
   });
+
+  it("suppresses every signed credential before reconstructing it for an admission-blocking exception", () => {
+    const page = fs.readFileSync(path.join(process.cwd(), "src/app/primary/orders/[id]/page.tsx"), "utf8");
+    const exceptionProjection = page.indexOf("const eventException = getPrimaryBuyerEventException");
+    const ticketProjection = page.indexOf("const tickets = await Promise.all");
+    const credentialGuard = page.indexOf('if (!ticket.credential || ticket.status === "VOIDED" || eventException?.blocksAdmission) return { ticket, qr: null };');
+    const reconstruction = page.indexOf("admission.reconstructToken(ticket.credential)");
+    expect(exceptionProjection).toBeGreaterThanOrEqual(0);
+    expect(ticketProjection).toBeGreaterThan(exceptionProjection);
+    expect(credentialGuard).toBeGreaterThan(ticketProjection);
+    expect(reconstruction).toBeGreaterThan(credentialGuard);
+    expect(page.match(/admission\.reconstructToken\(ticket\.credential\)/g)).toHaveLength(1);
+  });
 });
