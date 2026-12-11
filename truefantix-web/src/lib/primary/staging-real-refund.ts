@@ -61,10 +61,10 @@ export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, prov
   }
   await prisma.$transaction(async (tx) => {
     const locked = await tx.primaryRefund.findUniqueOrThrow({ where: { id: refund.id }, include: { order: true, items: true, attempts: { orderBy: { ordinal: "desc" }, take: 1 } } });
-    if (locked.status === "SUCCEEDED") return;
     const lockedAttempt = locked.attempts[0]; if (!lockedAttempt) throw new PrimaryDomainError("REFUND_ATTEMPT_NOT_FOUND");
     await tx.$queryRaw`SELECT id FROM "PrimaryOrder" WHERE id=${locked.orderId} FOR UPDATE`;
     await recordPrimaryRefundProviderEvent(tx, { attemptId: lockedAttempt.id, providerEventId, payloadDigest: evidenceDigest, eventType, providerCreatedAt });
+    if (locked.status === "SUCCEEDED") return;
     if (lockedAttempt.status === "NOT_SENT" || lockedAttempt.status === "SEND_UNCERTAIN") await tx.primaryRefundProviderAttempt.update({ where: { id: lockedAttempt.id }, data: { status: "PROVIDER_ATTACHED", providerRefundId: provider.id } });
     const attached = await tx.primaryRefundProviderAttempt.findUniqueOrThrow({ where: { id: lockedAttempt.id } });
     if (attached.status !== "SUCCEEDED") await tx.primaryRefundProviderAttempt.update({ where: { id: attached.id }, data: { status: "SUCCEEDED", providerRefundId: provider.id, terminalEvidenceHash: evidenceDigest } });
@@ -97,6 +97,7 @@ export async function handlePrimaryRefundStripeEvent(event: Stripe.Event) {
 export async function refundPaidPrimaryStagingOrder(input: { orderId: string; requesterUserId: string; buyerUserId?: string; authorizedOrganizerId?: string; ticketIds?: string[] }) {
   const { stripeConfig } = assertStagingBoundary();
   if (!input.buyerUserId && !input.authorizedOrganizerId) throw new PrimaryDomainError("REFUND_AUTHORIZATION_REQUIRED");
+  if (input.buyerUserId && input.requesterUserId !== input.buyerUserId) throw new PrimaryDomainError("REFUND_AUTHORIZATION_REQUIRED");
   const requestedTicketIds = [...new Set(input.ticketIds ?? [])].sort();
   const requestKey = `staging-real-refund:${input.orderId}:${requestedTicketIds.length ? requestedTicketIds.join(".") : "all-issued"}`;
 

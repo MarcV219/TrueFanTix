@@ -179,7 +179,7 @@ else describe("primary refund persistence PostgreSQL integration", () => {
     await expect(db.primaryRefund.update({ where: { id: refund.id }, data: { status: "SUCCEEDED" } })).resolves.toMatchObject({ status: "SUCCEEDED" });
   });
 
-  it("reconciles exact provider evidence once, rejects event-id replay collisions, and rolls back terminal mutations", async () => {
+  it("binds refund requesters and provider-event replays while preserving terminal rollback atomicity", async () => {
     const original = {
       PRIMARY_TICKETING_ENABLED: process.env.PRIMARY_TICKETING_ENABLED,
       PRIMARY_TICKETING_ENVIRONMENT_ID: process.env.PRIMARY_TICKETING_ENVIRONMENT_ID,
@@ -194,8 +194,11 @@ else describe("primary refund persistence PostgreSQL integration", () => {
     });
     let appPrisma: import("@prisma/client").PrismaClient | undefined;
     try {
-      const [{ reconcilePrimaryStripeRefund }, { prisma }] = await Promise.all([import("@/lib/primary/staging-real-refund"), import("@/lib/prisma")]);
+      const [{ reconcilePrimaryStripeRefund, refundPaidPrimaryStagingOrder }, { prisma }] = await Promise.all([import("@/lib/primary/staging-real-refund"), import("@/lib/prisma")]);
       appPrisma = prisma;
+      const unauthorizedScope = await seed(1);
+      await expect(refundPaidPrimaryStagingOrder({ orderId: unauthorizedScope.order.id, requesterUserId: "different-requester", buyerUserId: unauthorizedScope.buyer.id })).rejects.toMatchObject({ code: "REFUND_AUTHORIZATION_REQUIRED" });
+      expect(await db.primaryRefund.count({ where: { orderId: unauthorizedScope.order.id } })).toBe(0);
       const scope = await seed(1); const refund = await completeRefund(scope, "provider-replay");
       await db.primaryRefund.update({ where: { id: refund.id }, data: { status: "PROVIDER_PENDING" } });
       await db.primaryRefundProviderAttempt.create({ data: { refundId: refund.id, ordinal: 1, providerKey: `provider-replay-${runId}`, expectedAmountMinor: refund.requestedAmountMinor, currency: refund.currency, authorizationKey: `provider-replay-auth-${runId}`, authorizationDigest: "a".repeat(64), authorizedByUserId: scope.buyer.id, authorizationReason: "Local reconciliation test" } });
@@ -204,6 +207,7 @@ else describe("primary refund persistence PostgreSQL integration", () => {
       await expect(reconcilePrimaryStripeRefund(provider, eventId, "refund.updated", now)).resolves.toMatchObject({ refundId: refund.id, status: "SUCCEEDED" });
       await expect(reconcilePrimaryStripeRefund(provider, eventId, "refund.updated", now)).resolves.toMatchObject({ refundId: refund.id, status: "SUCCEEDED" });
       expect(await db.primaryRefundProviderEvent.count({ where: { providerEventId: eventId } })).toBe(1);
+      await expect(reconcilePrimaryStripeRefund({ ...provider, id: `re_tampered_${runId}` }, eventId, "refund.updated", now)).rejects.toMatchObject({ code: "REFUND_PROVIDER_EVENT_REPLAY_MISMATCH" });
       await expect(reconcilePrimaryStripeRefund({ ...provider, status: "pending" }, eventId, "refund.updated", now)).rejects.toMatchObject({ code: "REFUND_PROVIDER_EVENT_REPLAY_MISMATCH" });
       await expect(reconcilePrimaryStripeRefund({ ...provider, id: `re_wrong_${runId}`, payment_intent: "pi_wrong" }, `evt_refund_wrong_${runId}`, "refund.updated", now)).rejects.toMatchObject({ code: "REFUND_PROVIDER_MISMATCH" });
       const terminal = await db.primaryRefund.findUniqueOrThrow({ where: { id: refund.id }, include: { attempts: { include: { providerEvents: true } }, items: { include: { ticket: true } } } });
