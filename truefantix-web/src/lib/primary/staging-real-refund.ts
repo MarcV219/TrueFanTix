@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import { requirePrimaryPreflight } from "./config";
@@ -25,6 +26,23 @@ function providerPayload(provider: Stripe.Refund) {
   return { id: provider.id, status: provider.status, amount: provider.amount, currency: provider.currency, payment_intent: provider.payment_intent };
 }
 
+async function recordPrimaryRefundProviderEvent(
+  tx: Prisma.TransactionClient,
+  input: { attemptId: string; providerEventId: string; payloadDigest: string; eventType: string; providerCreatedAt: Date },
+) {
+  const existing = await tx.primaryRefundProviderEvent.findUnique({ where: { providerEventId: input.providerEventId } });
+  if (existing) {
+    if (
+      existing.attemptId !== input.attemptId
+      || existing.payloadDigest !== input.payloadDigest
+      || existing.eventType !== input.eventType
+      || existing.providerCreatedAt.getTime() !== input.providerCreatedAt.getTime()
+    ) throw new PrimaryDomainError("REFUND_PROVIDER_EVENT_REPLAY_MISMATCH");
+    return;
+  }
+  await tx.primaryRefundProviderEvent.create({ data: input });
+}
+
 export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, providerEventId: string, eventType: string, providerCreatedAt: Date) {
   assertStagingBoundary();
   const refundId = provider.metadata?.primaryRefundId;
@@ -35,9 +53,9 @@ export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, prov
   const payload = providerPayload(provider); const evidenceDigest = digest(payload);
   if (provider.status !== "succeeded") {
     await prisma.$transaction(async (tx) => {
-      await tx.primaryRefundProviderEvent.upsert({ where: { providerEventId }, create: { attemptId: attempt.id, providerEventId, payloadDigest: evidenceDigest, eventType, providerCreatedAt }, update: {} });
+      await recordPrimaryRefundProviderEvent(tx, { attemptId: attempt.id, providerEventId, payloadDigest: evidenceDigest, eventType, providerCreatedAt });
       if (attempt.status === "NOT_SENT" || attempt.status === "SEND_UNCERTAIN") await tx.primaryRefundProviderAttempt.update({ where: { id: attempt.id }, data: { status: "PROVIDER_ATTACHED", providerRefundId: provider.id } });
-      if (refund.status === "PROVIDER_PENDING") await tx.primaryRefund.update({ where: { id: refund.id }, data: { status: "RECONCILIATION_REQUIRED", finalityReason: `Stripe refund status: ${provider.status ?? "pending"}` } });
+      if (refund.status === "PROVIDER_PENDING") await tx.primaryRefund.update({ where: { id: refund.id }, data: { status: "RECONCILIATION_REQUIRED" } });
     });
     return { refundId: refund.id, status: "RECONCILIATION_REQUIRED" as const };
   }
@@ -46,11 +64,11 @@ export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, prov
     if (locked.status === "SUCCEEDED") return;
     const lockedAttempt = locked.attempts[0]; if (!lockedAttempt) throw new PrimaryDomainError("REFUND_ATTEMPT_NOT_FOUND");
     await tx.$queryRaw`SELECT id FROM "PrimaryOrder" WHERE id=${locked.orderId} FOR UPDATE`;
-    await tx.primaryRefundProviderEvent.upsert({ where: { providerEventId }, create: { attemptId: lockedAttempt.id, providerEventId, payloadDigest: evidenceDigest, eventType, providerCreatedAt }, update: {} });
+    await recordPrimaryRefundProviderEvent(tx, { attemptId: lockedAttempt.id, providerEventId, payloadDigest: evidenceDigest, eventType, providerCreatedAt });
     if (lockedAttempt.status === "NOT_SENT" || lockedAttempt.status === "SEND_UNCERTAIN") await tx.primaryRefundProviderAttempt.update({ where: { id: lockedAttempt.id }, data: { status: "PROVIDER_ATTACHED", providerRefundId: provider.id } });
     const attached = await tx.primaryRefundProviderAttempt.findUniqueOrThrow({ where: { id: lockedAttempt.id } });
     if (attached.status !== "SUCCEEDED") await tx.primaryRefundProviderAttempt.update({ where: { id: attached.id }, data: { status: "SUCCEEDED", providerRefundId: provider.id, terminalEvidenceHash: evidenceDigest } });
-    await tx.primaryRefund.update({ where: { id: locked.id }, data: { status: "SUCCEEDED", finalityReason: "Stripe test refund succeeded." } });
+    await tx.primaryRefund.update({ where: { id: locked.id }, data: { status: "SUCCEEDED" } });
     const tickets = await tx.primaryAdmissionTicket.findMany({ where: { id: { in: locked.items.map((item) => item.admissionTicketId) } }, include: { credential: true } });
     for (const ticket of tickets) {
       if (!ticket.credential) throw new PrimaryDomainError("REFUND_CREDENTIAL_MISSING");
@@ -59,7 +77,8 @@ export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, prov
     }
     const reservation = await tx.primaryInventoryReservation.findUniqueOrThrow({ where: { id: locked.order.reservationId } });
     const remaining = reservation.quantity - tickets.length;
-    if (remaining <= 0) await tx.primaryInventoryReservation.update({ where: { id: reservation.id }, data: { quantity: 0, status: "RELEASED", paymentCommittedAt: null, reconciliationAfter: null, releasedAt: new Date() } });
+    // Reservation quantity is immutable positive evidence; RELEASED removes its capacity hold.
+    if (remaining <= 0) await tx.primaryInventoryReservation.update({ where: { id: reservation.id }, data: { status: "RELEASED", paymentCommittedAt: null, reconciliationAfter: null, releasedAt: new Date() } });
     else await tx.primaryInventoryReservation.update({ where: { id: reservation.id }, data: { quantity: remaining } });
   }, { isolationLevel: "Serializable" });
   return { refundId: refund.id, status: "SUCCEEDED" as const };
@@ -139,7 +158,7 @@ export async function refundPaidPrimaryStagingOrder(input: { orderId: string; re
   } catch (error) {
     await prisma.$transaction(async (tx) => {
       await tx.primaryRefundProviderAttempt.updateMany({ where: { id: staged.attempt!.id, status: "NOT_SENT" }, data: { status: "SEND_UNCERTAIN" } });
-      await tx.primaryRefund.updateMany({ where: { id: staged.refund.id, status: "PROVIDER_PENDING" }, data: { status: "RECONCILIATION_REQUIRED", finalityReason: "Stripe refund request outcome is uncertain." } });
+      await tx.primaryRefund.updateMany({ where: { id: staged.refund.id, status: "PROVIDER_PENDING" }, data: { status: "RECONCILIATION_REQUIRED" } });
     });
     throw error;
   }

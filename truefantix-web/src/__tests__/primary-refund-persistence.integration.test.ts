@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { generateKeyPairSync } from "node:crypto";
+import type Stripe from "stripe";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -176,6 +177,53 @@ else describe("primary refund persistence PostgreSQL integration", () => {
     await db.primaryRefundProviderEvent.create({ data: { attemptId: attempt.id, providerEventId: `success-event-${runId}`, payloadDigest: "f".repeat(64), eventType: "synthetic.refund.succeeded", providerCreatedAt: now } });
     await db.primaryRefundProviderAttempt.update({ where: { id: attempt.id }, data: { status: "SUCCEEDED" } });
     await expect(db.primaryRefund.update({ where: { id: refund.id }, data: { status: "SUCCEEDED" } })).resolves.toMatchObject({ status: "SUCCEEDED" });
+  });
+
+  it("reconciles exact provider evidence once, rejects event-id replay collisions, and rolls back terminal mutations", async () => {
+    const original = {
+      PRIMARY_TICKETING_ENABLED: process.env.PRIMARY_TICKETING_ENABLED,
+      PRIMARY_TICKETING_ENVIRONMENT_ID: process.env.PRIMARY_TICKETING_ENVIRONMENT_ID,
+      PRIMARY_TICKETING_DEPLOYMENT_ID: process.env.PRIMARY_TICKETING_DEPLOYMENT_ID,
+      VERCEL_ENV: process.env.VERCEL_ENV,
+      PRIMARY_STRIPE_SECRET_KEY: process.env.PRIMARY_STRIPE_SECRET_KEY,
+      PRIMARY_STRIPE_WEBHOOK_SECRET: process.env.PRIMARY_STRIPE_WEBHOOK_SECRET,
+    };
+    Object.assign(process.env, {
+      PRIMARY_TICKETING_ENABLED: "true", PRIMARY_TICKETING_ENVIRONMENT_ID: "isolated-preview", PRIMARY_TICKETING_DEPLOYMENT_ID: "isolated-preview", VERCEL_ENV: "preview",
+      PRIMARY_STRIPE_SECRET_KEY: "sk_test_local_refund_reconciliation", PRIMARY_STRIPE_WEBHOOK_SECRET: "whsec_local_refund_reconciliation",
+    });
+    let appPrisma: import("@prisma/client").PrismaClient | undefined;
+    try {
+      const [{ reconcilePrimaryStripeRefund }, { prisma }] = await Promise.all([import("@/lib/primary/staging-real-refund"), import("@/lib/prisma")]);
+      appPrisma = prisma;
+      const scope = await seed(1); const refund = await completeRefund(scope, "provider-replay");
+      await db.primaryRefund.update({ where: { id: refund.id }, data: { status: "PROVIDER_PENDING" } });
+      await db.primaryRefundProviderAttempt.create({ data: { refundId: refund.id, ordinal: 1, providerKey: `provider-replay-${runId}`, expectedAmountMinor: refund.requestedAmountMinor, currency: refund.currency, authorizationKey: `provider-replay-auth-${runId}`, authorizationDigest: "a".repeat(64), authorizedByUserId: scope.buyer.id, authorizationReason: "Local reconciliation test" } });
+      const provider = { id: `re_${runId}`, metadata: { primaryRefundId: refund.id }, status: "succeeded", amount: refund.requestedAmountMinor, currency: refund.currency.toLowerCase(), payment_intent: scope.attempt.providerIntentId } as unknown as Stripe.Refund;
+      const eventId = `evt_refund_replay_${runId}`;
+      await expect(reconcilePrimaryStripeRefund(provider, eventId, "refund.updated", now)).resolves.toMatchObject({ refundId: refund.id, status: "SUCCEEDED" });
+      await expect(reconcilePrimaryStripeRefund(provider, eventId, "refund.updated", now)).resolves.toMatchObject({ refundId: refund.id, status: "SUCCEEDED" });
+      expect(await db.primaryRefundProviderEvent.count({ where: { providerEventId: eventId } })).toBe(1);
+      await expect(reconcilePrimaryStripeRefund({ ...provider, status: "pending" }, eventId, "refund.updated", now)).rejects.toMatchObject({ code: "REFUND_PROVIDER_EVENT_REPLAY_MISMATCH" });
+      await expect(reconcilePrimaryStripeRefund({ ...provider, id: `re_wrong_${runId}`, payment_intent: "pi_wrong" }, `evt_refund_wrong_${runId}`, "refund.updated", now)).rejects.toMatchObject({ code: "REFUND_PROVIDER_MISMATCH" });
+      const terminal = await db.primaryRefund.findUniqueOrThrow({ where: { id: refund.id }, include: { attempts: { include: { providerEvents: true } }, items: { include: { ticket: true } } } });
+      expect(terminal.status).toBe("SUCCEEDED"); expect(terminal.attempts).toMatchObject([{ status: "SUCCEEDED", providerRefundId: provider.id }]); expect(terminal.attempts[0].providerEvents).toHaveLength(1); expect(terminal.items.every((item) => item.ticket.status === "VOIDED")).toBe(true);
+
+      const rollbackScope = await seed(1); const rollbackRefund = await completeRefund(rollbackScope, "provider-rollback");
+      await db.primaryRefund.update({ where: { id: rollbackRefund.id }, data: { status: "PROVIDER_PENDING" } });
+      await db.primaryRefundProviderAttempt.create({ data: { refundId: rollbackRefund.id, ordinal: 1, providerKey: `provider-rollback-${runId}`, expectedAmountMinor: rollbackRefund.requestedAmountMinor, currency: rollbackRefund.currency, authorizationKey: `provider-rollback-auth-${runId}`, authorizationDigest: "b".repeat(64), authorizedByUserId: rollbackScope.buyer.id, authorizationReason: "Local rollback test" } });
+      const rollbackTicket = await db.primaryAdmissionTicket.findUniqueOrThrow({ where: { id: rollbackScope.issued[0].ticket.id }, include: { credential: true } }); const rollbackCredential = rollbackTicket.credential!;
+      await db.primaryAdmissionRevocation.create({ data: { organizerId: rollbackTicket.organizerId, eventId: rollbackTicket.eventId, admissionTicketId: rollbackTicket.id, credentialId: rollbackCredential.id, refundId: rollbackRefund.id, policyVersionId: "primary-refund-policy-v1", actorUserId: rollbackScope.buyer.id, cause: "REFUND", reason: rollbackRefund.reason, idempotencyKey: `${rollbackRefund.requestKey}:revoke:${rollbackTicket.id}`, effectiveAt: now } });
+      const rollbackProvider = { id: `re_rollback_${runId}`, metadata: { primaryRefundId: rollbackRefund.id }, status: "succeeded", amount: rollbackRefund.requestedAmountMinor, currency: rollbackRefund.currency.toLowerCase(), payment_intent: rollbackScope.attempt.providerIntentId } as unknown as Stripe.Refund;
+      await expect(reconcilePrimaryStripeRefund(rollbackProvider, `evt_refund_rollback_${runId}`, "refund.updated", now)).rejects.toBeTruthy();
+      const rolledBack = await db.primaryRefund.findUniqueOrThrow({ where: { id: rollbackRefund.id }, include: { attempts: { include: { providerEvents: true } }, items: { include: { ticket: true } } } });
+      expect(rolledBack.status).toBe("PROVIDER_PENDING"); expect(rolledBack.attempts).toMatchObject([{ status: "NOT_SENT", providerRefundId: null }]); expect(rolledBack.attempts[0].providerEvents).toHaveLength(0); expect(rolledBack.items[0].ticket.status).toBe("ISSUED");
+    } finally {
+      await appPrisma?.$disconnect();
+      for (const [key, value] of Object.entries(original)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
   });
 
   it("requires exact cancellation coverage and resolved obligations", async () => {
