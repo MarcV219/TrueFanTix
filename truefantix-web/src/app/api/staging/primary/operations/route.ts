@@ -35,7 +35,7 @@ export async function GET() {
       invitations: { where: { acceptedAt: null, revokedAt: null }, orderBy: { createdAt: "desc" }, select: { id: true, emailNormalized: true, role: true, expiresAt: true, createdAt: true } },
       events: { include: { ticketTypes: true, orders: { include: { buyer: { select: { email: true, firstName: true, lastName: true } }, admissionTickets: { include: { scans: { orderBy: { scannedAt: "desc" }, take: 1 } } }, refunds: true } }, assignments: { include: { membership: { include: { user: { select: { email: true } } } } } } }, orderBy: { startsAtLocal: "asc" } },
       auditEvents: { orderBy: { createdAt: "desc" }, take: 50, select: { id: true, action: true, targetType: true, reason: true, createdAt: true } },
-      outboxMessages: { orderBy: { createdAt: "desc" }, take: 50, select: { id: true, topic: true, status: true, attempts: true, createdAt: true } },
+      outboxMessages: { orderBy: { createdAt: "desc" }, take: 50, select: { id: true, topic: true, status: true, attempts: true, availableAt: true, processingAt: true, deliveredAt: true, createdAt: true } },
     } } },
   });
   return noStore(NextResponse.json({ ok: true, organizers: memberships.map((entry) => ({ role: entry.role, organizer: entry.organizer })) }));
