@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { enforceOriginAndCsrf } from "@/lib/security/csrf";
 import { PrimaryAccessError } from "@/lib/primary/authorization";
+import { PrimaryDomainError } from "@/lib/primary/organizer-service";
 import { requirePrimaryStagingActor, requirePrimaryStagingConsole } from "@/lib/primary/staging-console";
 import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 import { POST } from "@/app/api/staging/primary/layouts/route";
@@ -130,5 +131,14 @@ describe("primary staging layouts route guards", () => {
       layout,
       requestId: expect.stringMatching(/^staging-layout:/),
     }));
+  });
+
+  it("returns a fail-closed validation response for an invalid small-venue import", async () => {
+    mockCreateDraft.mockRejectedValue(new PrimaryDomainError("DUPLICATE_SEAT_CODE"));
+
+    const response = await POST(createDraftRequest("valid-token"));
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(expect.objectContaining({ ok: false, error: "DUPLICATE_SEAT_CODE" }));
   });
 });
