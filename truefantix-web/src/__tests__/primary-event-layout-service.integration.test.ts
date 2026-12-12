@@ -1,0 +1,147 @@
+/** @jest-environment node */
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { requirePrimaryPreflight } from "@/lib/primary/config";
+import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
+
+const databaseUrl = process.env.PRIMARY_INTEGRATION_DATABASE_URL;
+
+if (!databaseUrl) {
+  describe.skip("primary event-layout PostgreSQL integration", () => {
+    it("requires PRIMARY_INTEGRATION_DATABASE_URL for an isolated database", () => undefined);
+  });
+} else {
+  describe("primary event-layout PostgreSQL integration", () => {
+    const pool = new Pool({ connectionString: databaseUrl });
+    const db = new PrismaClient({ adapter: new PrismaPg(pool) });
+    const capability = requirePrimaryPreflight({
+      NODE_ENV: "test",
+      PRIMARY_TICKETING_ENABLED: "true",
+      PRIMARY_TICKETING_ENVIRONMENT_ID: "isolated-test",
+      PRIMARY_TICKETING_DEPLOYMENT_ID: "isolated-test",
+      PRIMARY_TICKETING_DATABASE_URL: databaseUrl,
+      DATABASE_URL: databaseUrl,
+    } as NodeJS.ProcessEnv);
+    const service = new PrimaryEventLayoutService(db, capability);
+    const runId = `${process.pid}-${Date.now()}`;
+    let sequence = 0;
+
+    async function seedScope(prefix: string, eventStatus: "DRAFT" | "APPROVED" = "DRAFT") {
+      const n = ++sequence;
+      const user = await db.user.create({ data: {
+        email: `event-layout-${prefix}-${runId}-${n}@example.test`,
+        passwordHash: "synthetic", emailVerifiedAt: new Date(), firstName: "Layout", lastName: `${n}`,
+        phone: `+7${String(Date.now() + n).slice(-10)}`, phoneVerifiedAt: new Date(),
+        streetAddress1: "1 Test", city: "Toronto", region: "ON", postalCode: "A1A1A1", country: "CA",
+      } });
+      const organizer = await db.primaryOrganizer.create({ data: {
+        legalName: `Layout ${prefix} ${n}`, displayName: `Layout ${prefix} ${n}`,
+        addressLine1: "1 Test", city: "Toronto", region: "ON", postalCode: "A1A1A1", country: "CA",
+        supportEmail: `layout-org-${prefix}-${runId}-${n}@example.test`, status: "APPROVED", createdByUserId: user.id,
+        memberships: { create: { userId: user.id, role: "OWNER", status: "ACTIVE", invitedByUserId: user.id, acceptedAt: new Date() } },
+      } });
+      const event = await db.primaryEvent.create({ data: {
+        organizerId: organizer.id, title: `Layout ${prefix}`, description: "Synthetic", category: "CONCERT",
+        venueName: "Test Hall", venueAddressLine1: "1 Test", venueCity: "Toronto", venueRegion: "ON",
+        venuePostalCode: "A1A1A1", venueCountry: "CA", startsAtLocal: new Date("2040-01-01T19:00:00Z"),
+        endsAtLocal: new Date("2040-01-01T22:00:00Z"), timezone: "America/Toronto",
+        contactEmail: "events@example.test", draftPolicyText: "Synthetic", totalCapacity: 200, status: eventStatus,
+      } });
+      const ticketType = await db.primaryTicketType.create({ data: {
+        organizerId: organizer.id, eventId: event.id, name: "Existing GA", allocatedQuantity: 200,
+        currency: "CAD", basePriceMinor: 2500,
+      } });
+      return { user, organizer, event, ticketType };
+    }
+
+    async function seedLayout(organizerId: string, name: string, status: "DRAFT" | "PUBLISHED" = "PUBLISHED") {
+      const layout = await db.primaryVenueLayout.create({ data: {
+        organizerId, name, version: 1, status, configurationJson: { version: 1, name },
+        configurationHash: name.padEnd(64, "0").slice(0, 64), publishedAt: status === "PUBLISHED" ? new Date() : null,
+      } });
+      const reserved = await db.primaryVenueSection.create({ data: {
+        organizerId, layoutId: layout.id, code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", sortOrder: 0,
+      } });
+      const row = await db.primaryVenueRow.create({ data: {
+        organizerId, layoutId: layout.id, sectionId: reserved.id, code: "A", label: "Row A", sortOrder: 0,
+      } });
+      await db.primaryVenueSeat.createMany({ data: [
+        { organizerId, layoutId: layout.id, sectionId: reserved.id, rowId: row.id, code: "1", label: "A1", sortOrder: 0, accessibility: true, companionAllowed: true, isAisle: true },
+        { organizerId, layoutId: layout.id, sectionId: reserved.id, rowId: row.id, code: "2", label: "A2", sortOrder: 1, obstructedView: true, status: "BLOCKED", blockedReason: "Sightline" },
+        { organizerId, layoutId: layout.id, sectionId: reserved.id, rowId: row.id, code: "3", label: "A3", sortOrder: 2, status: "PRODUCTION_KILLED", killedAt: new Date() },
+      ] });
+      const ga = await db.primaryVenueSection.create({ data: {
+        organizerId, layoutId: layout.id, code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", sortOrder: 1,
+      } });
+      await db.primaryVenueGaZone.create({ data: {
+        organizerId, layoutId: layout.id, sectionId: ga.id, code: "LAWN", name: "Lawn", capacity: 100,
+        accessibility: true, status: "BLOCKED", blockedReason: "Weather hold",
+      } });
+      return layout;
+    }
+
+    afterAll(async () => {
+      await db.$disconnect();
+      await pool.end();
+    });
+
+    it("authorizes the owner and copies reserved and GA inventory attributes without mutating existing GA inventory", async () => {
+      const scope = await seedScope("copy");
+      const layout = await seedLayout(scope.organizer.id, `Copy ${runId}`);
+      const result = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `layout-copy-${runId}`,
+      });
+
+      expect(result).toMatchObject({ replayed: false, seatCount: 3, gaZoneCount: 1 });
+      expect(await db.primaryEventSeatInventory.findMany({ where: { eventId: scope.event.id }, orderBy: { seatCode: "asc" }, select: {
+        seatCode: true, accessibility: true, companionAllowed: true, isAisle: true, obstructedView: true, status: true, blockedReason: true, killedAt: true,
+      } })).toEqual([
+        { seatCode: "1", accessibility: true, companionAllowed: true, isAisle: true, obstructedView: false, status: "AVAILABLE", blockedReason: null, killedAt: null },
+        { seatCode: "2", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: true, status: "BLOCKED", blockedReason: "Sightline", killedAt: null },
+        { seatCode: "3", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "PRODUCTION_KILLED", blockedReason: null, killedAt: expect.any(Date) },
+      ]);
+      expect(await db.primaryEventGaZoneInventory.findMany({ where: { eventId: scope.event.id }, select: { zoneCode: true, capacity: true, status: true } }))
+        .toEqual([{ zoneCode: "LAWN", capacity: 100, status: "BLOCKED" }]);
+      expect(await db.primaryTicketType.findUniqueOrThrow({ where: { id: scope.ticketType.id } })).toMatchObject({ allocatedQuantity: 200 });
+      expect(await db.primaryInventoryReservation.count({ where: { eventId: scope.event.id } })).toBe(0);
+      expect(await db.primaryAuditEvent.count({ where: { eventId: scope.event.id, action: "EVENT_LAYOUT_BOUND" } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-layout.bound" } })).toBe(1);
+    });
+
+    it("replays the same immutable event snapshot without duplicating inventory or audit/outbox evidence", async () => {
+      const scope = await seedScope("replay");
+      const layout = await seedLayout(scope.organizer.id, `Replay ${runId}`);
+      const input = { actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `layout-replay-${runId}` };
+      const first = await service.bindAndMaterialize(input);
+      const replay = await service.bindAndMaterialize(input);
+
+      expect(replay).toMatchObject({ replayed: true, snapshot: { id: first.snapshot.id } });
+      expect(await db.primaryEventLayoutSnapshot.count({ where: { eventId: scope.event.id } })).toBe(1);
+      expect(await db.primaryEventSeatInventory.count({ where: { eventId: scope.event.id } })).toBe(3);
+      expect(await db.primaryEventGaZoneInventory.count({ where: { eventId: scope.event.id } })).toBe(1);
+      expect(await db.primaryAuditEvent.count({ where: { eventId: scope.event.id, action: "EVENT_LAYOUT_BOUND" } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-layout.bound" } })).toBe(1);
+    });
+
+    it("rejects cross-tenant, unpublished-layout, and non-draft event bindings without residue", async () => {
+      const owner = await seedScope("owner");
+      const foreign = await seedScope("foreign");
+      const approved = await seedScope("approved", "APPROVED");
+      const ownerLayout = await seedLayout(owner.organizer.id, `Owner ${runId}`);
+      const draftLayout = await seedLayout(owner.organizer.id, `Draft ${runId}`, "DRAFT");
+      const approvedLayout = await seedLayout(approved.organizer.id, `Approved ${runId}`);
+
+      await expect(service.bindAndMaterialize({ actor: { id: foreign.user.id, role: foreign.user.role }, organizerId: owner.organizer.id,
+        eventId: owner.event.id, venueLayoutId: ownerLayout.id, requestId: `cross-${runId}` })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(service.bindAndMaterialize({ actor: { id: owner.user.id, role: owner.user.role }, organizerId: owner.organizer.id,
+        eventId: owner.event.id, venueLayoutId: draftLayout.id, requestId: `draft-${runId}` })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(service.bindAndMaterialize({ actor: { id: approved.user.id, role: approved.user.role }, organizerId: approved.organizer.id,
+        eventId: approved.event.id, venueLayoutId: approvedLayout.id, requestId: `approved-${runId}` })).rejects.toMatchObject({ code: "INVALID_EVENT_STATE" });
+      expect(await db.primaryEventLayoutSnapshot.count({ where: { eventId: { in: [owner.event.id, approved.event.id] } } })).toBe(0);
+      expect(await db.primaryAuditEvent.count({ where: { eventId: { in: [owner.event.id, approved.event.id] }, action: "EVENT_LAYOUT_BOUND" } })).toBe(0);
+    });
+  });
+}
