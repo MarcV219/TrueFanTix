@@ -6,19 +6,26 @@ const webhook = readFileSync(join(root, "src/app/api/webhooks/stripe-primary/rou
 const schema = readFileSync(join(root, "prisma/schema.prisma"), "utf8");
 
 describe("primary seat purchase webhook boundary", () => {
-  it("documents why the payment webhook cannot yet invoke snapshot-scoped seat finalization", () => {
-    expect(webhook).toContain("admission.issue({");
-    expect(webhook).not.toContain("PrimarySeatPurchaseFinalizationService");
-    expect(webhook).not.toContain("layoutSnapshotId");
-    expect(webhook).not.toContain("holdToken");
+  it("routes a persisted active seat-hold binding through snapshot-scoped purchase finalization", () => {
+    expect(webhook).toContain("include: { seatHoldBinding: true }");
+    expect(webhook).toContain("PrimarySeatPurchaseFinalizationService");
+    expect(webhook).toContain("if (attempt.seatHoldBinding)");
+    expect(webhook).toContain("const seatIds = boundSeatIds(attempt.seatHoldBinding.seatIds)");
+    expect(webhook).toContain("layoutSnapshotId: attempt.seatHoldBinding.layoutSnapshotId");
+    expect(webhook).toContain("holdToken: attempt.seatHoldBinding.holdToken");
+    expect(webhook).toContain("paymentAttemptId: attempt.id");
+    expect(webhook).toContain("new PrimaryEventSeatPaymentService(prisma, capability)");
+    expect(webhook).toContain("new PrimaryEventSeatAdmissionLifecycleService(prisma, capability)");
+    expect(webhook).toContain("return NextResponse.json({ received: false }, { status: 400 })");
+    expect(webhook).toContain("} else {\n        await admission.issue({ internalCapability");
 
     const paymentAttempt = schema.slice(schema.indexOf("model PrimaryPaymentAttempt"), schema.indexOf("model PrimaryPaymentProviderEvent"));
     expect(paymentAttempt).toContain("orderId");
-    expect(paymentAttempt).not.toContain("layoutSnapshotId");
-    expect(paymentAttempt).not.toContain("holdToken");
+    expect(paymentAttempt).toContain("seatHoldBinding PrimaryPaymentSeatHoldBinding?");
 
-    expect(schema).toContain("model PrimaryEventSeatInventory");
-    expect(schema).toContain("layoutSnapshotId String");
-    expect(schema).toContain("holdToken        String?");
+    const binding = schema.slice(schema.indexOf("model PrimaryPaymentSeatHoldBinding"), schema.indexOf("model PrimaryPaymentProviderEvent"));
+    expect(binding).toContain("layoutSnapshotId String");
+    expect(binding).toContain("holdToken        String");
+    expect(binding).toContain("seatIds          Json");
   });
 });
