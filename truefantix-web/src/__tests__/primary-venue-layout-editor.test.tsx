@@ -109,4 +109,36 @@ describe("venue layout editor", () => {
     expect(fetchMock.mock.calls[2]).toEqual(["/api/staging/primary/layouts", expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "x-csrf-token": "layout-test-csrf" }), body: JSON.stringify({ action: "bind", organizerId: "org-1", layoutId: "layout-1", eventId: "event-1" }) })]);
     fetchMock.mockRestore();
   });
+
+  it("shows only the selected organizer's loaded drafts", async () => {
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ layouts: [
+      { id: "layout-org-1", organizerId: "org-1", name: "Organizer one hall", version: 1, status: "DRAFT" },
+      { id: "layout-org-2", organizerId: "org-2", name: "Organizer two hall", version: 1, status: "DRAFT" },
+    ] }) } as Response);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[
+      { id: "org-1", displayName: "Synthetic Events", status: "APPROVED" },
+      { id: "org-2", displayName: "Other Events", status: "APPROVED" },
+    ]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("1 layout(s) loaded.");
+    expect(screen.getByRole("option", { name: /Organizer one hall/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Organizer two hall/ })).not.toBeInTheDocument();
+    fetchMock.mockRestore();
+  });
+
+  it("renders the isolated layouts API error as a status message", async () => {
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: false, json: async () => ({ error: "STAGING_LAYOUTS_UNAVAILABLE" }) } as Response);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("STAGING_LAYOUTS_UNAVAILABLE");
+    fetchMock.mockRestore();
+  });
 });
