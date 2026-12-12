@@ -1,0 +1,46 @@
+jest.mock("@/lib/primary/authorization", () => ({ authorizePrimaryEvent: jest.fn().mockResolvedValue({}) }));
+jest.mock("@/lib/primary/audit-outbox", () => ({ recordPrimaryAuditAndOutbox: jest.fn().mockResolvedValue({}) }));
+
+import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
+import { authorizePrimaryEvent } from "@/lib/primary/authorization";
+import { PrimaryEventSeatAdmissionService } from "@/lib/primary/seat-admission-service";
+
+const now = new Date("2026-12-12T12:00:00.000Z");
+const input = { actor: { id: "scanner-1", role: "USER" as const }, organizerId: "org-1", eventId: "event-1", seatIds: ["seat-1", "seat-2"], requestId: "scan-1" };
+
+function fixture(changedCount = 2) {
+  const tx = { primaryEventSeatInventory: { updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
+  const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>, _options: unknown) => callback(tx)) };
+  return { tx, db, service: new PrimaryEventSeatAdmissionService(db as never, {} as never, () => now) };
+}
+
+describe("primary event-seat admission scans", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("authorizes scanner access, marks SOLD seats admitted, and records audit/outbox evidence", async () => {
+    const { tx, db, service } = fixture();
+
+    await expect(service.admitSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], admittedAt: now });
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    expect(authorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({ allowedRoles: ["OWNER", "EVENT_MANAGER", "SCANNER"], allowPlatformAdmin: false }));
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "SOLD", admittedAt: null },
+      data: { admittedAt: now },
+    });
+    expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_ADMITTED", topic: "primary.event-seat.admitted" }));
+  });
+
+  it("fails closed on already admitted or non-sold seats without audit/outbox mutation", async () => {
+    const { service } = fixture(1);
+
+    await expect(service.admitSoldSeats(input)).rejects.toThrow("SEAT_NOT_ADMISSIBLE");
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("rejects duplicate seat identifiers before a transaction begins", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.admitSoldSeats({ ...input, seatIds: ["seat-1", "seat-1"] })).toThrow("DUPLICATE_SEAT_SELECTION");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+});

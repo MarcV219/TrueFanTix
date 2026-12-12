@@ -856,6 +856,7 @@ model PrimaryEventSeatInventory {
   status           PrimaryEventSeatStatus @default(AVAILABLE)
   holdToken        String?
   holdExpiresAt    DateTime?
+  admittedAt       DateTime?
   blockedReason    String?
   killedAt         DateTime?
   createdAt        DateTime               @default(now())
@@ -871,6 +872,7 @@ model PrimaryEventSeatInventory {
   @@unique([eventId, sectionCode, rowCode, seatCode])
   @@index([organizerId, eventId, status])
   @@index([eventId, status, holdExpiresAt])
+  @@index([eventId, admittedAt])
   @@index([holdToken])
   @@index([priceTierId, status])
 }
