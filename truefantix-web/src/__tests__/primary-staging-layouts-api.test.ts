@@ -1,0 +1,134 @@
+/** @jest-environment node */
+
+import { prisma } from "@/lib/prisma";
+import { enforceOriginAndCsrf } from "@/lib/security/csrf";
+import { PrimaryAccessError } from "@/lib/primary/authorization";
+import { requirePrimaryStagingActor, requirePrimaryStagingConsole } from "@/lib/primary/staging-console";
+import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
+import { POST } from "@/app/api/staging/primary/layouts/route";
+
+jest.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+jest.mock("@/lib/security/csrf", () => ({
+  enforceOriginAndCsrf: jest.fn(),
+}));
+
+jest.mock("@/lib/primary/staging-console", () => ({
+  ...jest.requireActual("@/lib/primary/staging-console"),
+  requirePrimaryStagingActor: jest.fn(),
+  requirePrimaryStagingConsole: jest.fn(),
+}));
+
+jest.mock("@/lib/primary/venue-layout-service", () => ({
+  ...jest.requireActual("@/lib/primary/venue-layout-service"),
+  PrimaryVenueLayoutService: jest.fn(),
+}));
+
+const mockedCsrf = enforceOriginAndCsrf as jest.MockedFunction<typeof enforceOriginAndCsrf>;
+const mockedActor = requirePrimaryStagingActor as jest.MockedFunction<typeof requirePrimaryStagingActor>;
+const mockedConsole = requirePrimaryStagingConsole as jest.MockedFunction<typeof requirePrimaryStagingConsole>;
+const mockedVenueLayoutService = PrimaryVenueLayoutService as jest.MockedClass<typeof PrimaryVenueLayoutService>;
+
+const organizerActor = {
+  id: "organizer-user",
+  email: "organizer@primary-staging.example.invalid",
+  firstName: "Staging",
+  lastName: "Organizer",
+  role: "USER" as const,
+  emailVerifiedAt: new Date(),
+  phoneVerifiedAt: new Date(),
+  isBanned: false,
+};
+
+const layout = {
+  name: "Small Hall",
+  sections: [{
+    code: "ORCH",
+    name: "Orchestra",
+    kind: "RESERVED_SEATING",
+    rows: [{ code: "A", seats: [{ code: "1" }] }],
+  }],
+};
+
+function createDraftRequest(csrfToken?: string) {
+  const headers = new Headers({ "content-type": "application/json" });
+  if (csrfToken !== undefined) headers.set("x-csrf-token", csrfToken);
+  return new Request("http://localhost/api/staging/primary/layouts", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ organizerId: "organizer-1", layout }),
+  });
+}
+
+describe("primary staging layouts route guards", () => {
+  const mockCreateDraft = jest.fn();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedConsole.mockReturnValue({ environmentId: "isolated-preview" } as never);
+    mockedCsrf.mockResolvedValue({ ok: true });
+    mockedActor.mockResolvedValue(organizerActor);
+    mockCreateDraft.mockResolvedValue({ id: "layout-1", organizerId: "organizer-1" });
+    mockedVenueLayoutService.mockImplementation(() => ({ createDraft: mockCreateDraft }) as never);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["invalid", "incorrect-token"],
+  ])("refuses a %s CSRF token before resolving an actor", async (_kind, token) => {
+    mockedCsrf.mockResolvedValue({
+      ok: false,
+      res: new Response(JSON.stringify({ ok: false, error: "CSRF_INVALID" }), { status: 403 }) as never,
+    });
+
+    const response = await POST(createDraftRequest(token));
+
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(mockedCsrf).toHaveBeenCalledWith(expect.objectContaining({ method: "POST" }));
+    expect(mockedActor).not.toHaveBeenCalled();
+    expect(mockCreateDraft).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unauthenticated draft request", async () => {
+    mockedActor.mockResolvedValue(null);
+
+    const response = await POST(createDraftRequest("valid-token"));
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "NOT_AUTHENTICATED" });
+    expect(mockCreateDraft).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when a foreign organizer is rejected by the layout service", async () => {
+    mockedActor.mockResolvedValue({ ...organizerActor, id: "foreign-organizer-user" });
+    mockCreateDraft.mockRejectedValue(new PrimaryAccessError("NOT_FOUND", 404));
+
+    const response = await POST(createDraftRequest("valid-token"));
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "NOT_FOUND" });
+    expect(mockCreateDraft).toHaveBeenCalledWith(expect.objectContaining({
+      organizerId: "organizer-1",
+      actor: { id: "foreign-organizer-user", role: "USER" },
+    }));
+  });
+
+  it("creates a draft only for an authenticated organizer after CSRF approval", async () => {
+    const response = await POST(createDraftRequest("valid-token"));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toEqual({
+      ok: true,
+      result: { id: "layout-1", organizerId: "organizer-1" },
+    });
+    expect(mockedVenueLayoutService).toHaveBeenCalledWith(prisma, { environmentId: "isolated-preview" });
+    expect(mockCreateDraft).toHaveBeenCalledWith(expect.objectContaining({
+      organizerId: "organizer-1",
+      actor: { id: "organizer-user", role: "USER" },
+      layout,
+      requestId: expect.stringMatching(/^staging-layout:/),
+    }));
+  });
+});
