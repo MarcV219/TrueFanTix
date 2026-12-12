@@ -27,10 +27,14 @@ describe("primary event-seat payment finalization", () => {
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_SOLD", topic: "primary.event-seat.sold", payload: expect.objectContaining({ orderId: "order-1", seatIds: ["seat-1", "seat-2"] }) }));
   });
 
-  it("rejects an already-sold, expired, or differently-held seat before audit/outbox mutation", async () => {
-    const { service } = fixture(1);
+  it.each(["expired", "released", "mismatched hold token"])("rejects a %s hold before audit/outbox mutation", async () => {
+    const { tx, service } = fixture(0);
 
     await expect(service.finalizeHeldSeats(input)).rejects.toThrow("SEAT_HOLD_NOT_PAYABLE");
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
+      data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
+    });
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
@@ -53,6 +57,16 @@ describe("primary event-seat payment finalization", () => {
     const { tx, service } = fixture();
     tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: { organizerId: "org-1", eventId: "event-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1" } });
     await expect(service.finalizeHeldSeats(input)).resolves.toEqual({ eventId: "event-1", orderId: "order-1", seatIds: ["seat-1", "seat-2"], soldCount: 2, replayed: true });
+    expect(tx.primaryOrder.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when a replayed finalization request changes its hold scope", async () => {
+    const { tx, service } = fixture();
+    tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: { organizerId: "org-1", eventId: "event-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1" } });
+
+    await expect(service.finalizeHeldSeats({ ...input, holdToken: "hold-2" })).rejects.toThrow("SEAT_FINALIZATION_IDEMPOTENCY_CONFLICT");
     expect(tx.primaryOrder.findFirst).not.toHaveBeenCalled();
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
