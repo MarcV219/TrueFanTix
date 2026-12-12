@@ -4,9 +4,11 @@ import { FormEvent, useMemo, useState } from "react";
 
 type OrganizerOption = { id: string; displayName: string; status: string };
 type SeatFlags = { accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean };
+type ReservedSection = { code: string; name: string; kind: "RESERVED_SEATING"; rows: Array<{ code: string; label: string; seats: Array<{ code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean }> }> };
+type GeneralAdmissionSection = { code: string; name: string; kind: "GENERAL_ADMISSION"; gaZone: { code: string; name: string; capacity: number; accessibility: boolean } };
 type LayoutInput = {
   name: string;
-  sections: Array<{ code: string; name: string; kind: "RESERVED_SEATING"; rows: Array<{ code: string; label: string; seats: Array<{ code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean }> }> }>;
+  sections: Array<ReservedSection | GeneralAdmissionSection>;
 };
 
 type Props = {
@@ -38,6 +40,8 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
   const [rows, setRows] = useState([8, 8]);
   const [selectedSeat, setSelectedSeat] = useState("A1");
   const [seatFlags, setSeatFlags] = useState<Record<string, SeatFlags>>({});
+  const [includeGaZone, setIncludeGaZone] = useState(false);
+  const [gaZone, setGaZone] = useState({ code: "GA", name: "General admission", capacity: 100, accessibility: true });
   const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
   const selectedSeatIndex = Number(selectedSeat.slice(1)) - 1;
   const selectedFlags = seatFlags[selectedSeat] ?? defaultSeatFlags(selectedRowIndex, selectedSeatIndex, rows[selectedRowIndex] ?? 0);
@@ -60,8 +64,13 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
         });
         }),
       })),
-    }],
-  }), [name, rows, seatFlags]);
+    }, ...(includeGaZone ? [{
+      code: "GA",
+      name: "General admission",
+      kind: "GENERAL_ADMISSION" as const,
+      gaZone: { ...gaZone },
+    }] : [])],
+  }), [gaZone, includeGaZone, name, rows, seatFlags]);
 
   function updateSelectedSeat(update: Partial<SeatFlags>) {
     setSeatFlags((current) => {
@@ -78,6 +87,7 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
       setRows([8, 8]);
       setSelectedSeat("A1");
       setSeatFlags({});
+      setIncludeGaZone(false);
     }
   }
 
@@ -119,6 +129,16 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedFlags.isAisle} onChange={(event) => updateSelectedSeat({ isAisle: event.target.checked })} />Aisle seat</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedFlags.obstructedView} onChange={(event) => updateSelectedSeat({ obstructedView: event.target.checked })} />Obstructed view</label>
         {!selectedFlags.accessibility && <p className="sm:col-span-2 text-xs text-slate-600">Companion seating requires an accessible seat.</p>}
+      </fieldset>
+      <fieldset className="mt-4 grid gap-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 sm:grid-cols-2">
+        <legend className="px-1 text-sm font-semibold">General-admission zone</legend>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={includeGaZone} onChange={(event) => setIncludeGaZone(event.target.checked)} />Include a general-admission zone in this draft</label>
+        {includeGaZone && <>
+          <label className="text-sm">Zone code<input required className={`${inputClass} mt-1`} value={gaZone.code} onChange={(event) => setGaZone((current) => ({ ...current, code: event.target.value }))} /></label>
+          <label className="text-sm">Zone name<input required className={`${inputClass} mt-1`} value={gaZone.name} onChange={(event) => setGaZone((current) => ({ ...current, name: event.target.value }))} /></label>
+          <label className="text-sm">Capacity<input required min="1" max="100000" type="number" className={`${inputClass} mt-1`} value={gaZone.capacity} onChange={(event) => setGaZone((current) => ({ ...current, capacity: Number(event.target.value) }))} /></label>
+          <label className="flex items-center gap-2 self-end text-sm"><input type="checkbox" checked={gaZone.accessibility} onChange={(event) => setGaZone((current) => ({ ...current, accessibility: event.target.checked }))} />Accessible zone</label>
+        </>}
       </fieldset>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={secondaryButtonClass} disabled={busy || rows.length >= 26} onClick={() => setRows((current) => [...current, 8])}>Add row</button>
