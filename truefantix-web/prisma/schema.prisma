@@ -805,6 +805,7 @@ model PrimaryEventLayoutSnapshot {
   seats       PrimaryEventSeatInventory[]
   gaZones     PrimaryEventGaZoneInventory[]
   priceTiers  PrimaryEventPriceTier[]
+  paymentSeatHoldBindings PrimaryPaymentSeatHoldBinding[]
 
   @@unique([eventId])
   @@unique([eventId, organizerId])
@@ -1051,10 +1052,28 @@ model PrimaryPaymentAttempt {
   providerEvents PrimaryPaymentProviderEvent[]
   exceptions     PrimaryPaymentException[]
   refunds        PrimaryRefund[]
+  seatHoldBinding PrimaryPaymentSeatHoldBinding?
 
   @@unique([orderId, organizerId, eventId, buyerUserId, reservationId])
   @@unique([id, orderId, organizerId, eventId, buyerUserId, reservationId])
   @@index([organizerId, eventId, status])
+}
+
+model PrimaryPaymentSeatHoldBinding {
+  paymentAttemptId String   @id
+  organizerId      String
+  eventId          String
+  buyerUserId      String
+  layoutSnapshotId String
+  holdToken        String
+  seatIds          Json
+  createdAt        DateTime @default(now())
+
+  paymentAttempt PrimaryPaymentAttempt      @relation(fields: [paymentAttemptId], references: [id], onDelete: Restrict)
+  snapshot       PrimaryEventLayoutSnapshot @relation(fields: [layoutSnapshotId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
+
+  @@index([organizerId, eventId, layoutSnapshotId])
+  @@index([holdToken])
 }
 
 model PrimaryPaymentProviderEvent {
