@@ -110,6 +110,7 @@ if (!databaseUrl) {
       expect(await db.primaryInventoryReservation.count({ where: { eventId: scope.event.id } })).toBe(0);
       expect(await db.primaryAuditEvent.count({ where: { eventId: scope.event.id, action: "EVENT_LAYOUT_BOUND" } })).toBe(1);
       expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-layout.bound" } })).toBe(1);
+      await expect(db.primaryEventLayoutSnapshot.update({ where: { id: result.snapshot.id }, data: { sourceLayoutName: "mutated" } })).rejects.toThrow(/immutable/i);
     });
 
     it("replays the same immutable event snapshot without duplicating inventory or audit/outbox evidence", async () => {
