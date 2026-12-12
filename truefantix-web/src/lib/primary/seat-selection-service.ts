@@ -3,6 +3,7 @@ import { PrimaryDomainError } from "./organizer-service";
 export type ReservableEventSeat = {
   id: string;
   eventId: string;
+  layoutSnapshotId: string;
   sectionCode: string;
   rowCode: string;
   seatCode: string;
@@ -24,23 +25,25 @@ function uniqueSeatIds(seatIds: readonly string[]) {
   if (new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
 }
 
-function availableInEvent(seats: readonly ReservableEventSeat[], eventId: string) {
-  return seats.filter((seat) => seat.eventId === eventId && seat.status === "AVAILABLE");
+function availableInEvent(seats: readonly ReservableEventSeat[], eventId: string, layoutSnapshotId?: string) {
+  return seats.filter((seat) => seat.eventId === eventId
+    && (layoutSnapshotId === undefined || seat.layoutSnapshotId === layoutSnapshotId)
+    && seat.status === "AVAILABLE");
 }
 
 /** Resolves exact requested seats without silently substituting unavailable seats. */
-export function selectExactSeats(seats: readonly ReservableEventSeat[], eventId: string, seatIds: readonly string[]) {
+export function selectExactSeats(seats: readonly ReservableEventSeat[], eventId: string, seatIds: readonly string[], layoutSnapshotId?: string) {
   uniqueSeatIds(seatIds);
-  const byId = new Map(availableInEvent(seats, eventId).map((seat) => [seat.id, seat]));
+  const byId = new Map(availableInEvent(seats, eventId, layoutSnapshotId).map((seat) => [seat.id, seat]));
   const selected = seatIds.map((seatId) => byId.get(seatId));
   if (selected.some((seat) => !seat)) throw new PrimaryDomainError("EXACT_SEAT_UNAVAILABLE");
   return selected as ReservableEventSeat[];
 }
 
 /** Selects the stable physical ordering, which keeps retries deterministic. */
-export function selectBestAvailableSeats(seats: readonly ReservableEventSeat[], eventId: string, quantity: number) {
+export function selectBestAvailableSeats(seats: readonly ReservableEventSeat[], eventId: string, quantity: number, layoutSnapshotId?: string) {
   if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new PrimaryDomainError("INVALID_SEAT_QUANTITY");
-  const selected = availableInEvent(seats, eventId)
+  const selected = availableInEvent(seats, eventId, layoutSnapshotId)
     .sort((left, right) => compare(left.sectionCode, right.sectionCode)
       || compare(left.rowCode, right.rowCode)
       || compare(left.seatCode, right.seatCode)
