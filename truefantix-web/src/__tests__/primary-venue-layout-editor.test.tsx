@@ -1,0 +1,35 @@
+import "@testing-library/jest-dom";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import VenueLayoutEditor from "@/components/primary/venue-layout-editor";
+
+describe("venue layout editor", () => {
+  it("adds a visible reserved row and submits the matching draft layout", async () => {
+    const onCreate = jest.fn().mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={onCreate} />);
+
+    expect(screen.getByText("2 row(s) · 16 seats · purple seat is the accessible anchor.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    expect(screen.getByText("3 row(s) · 24 seats · purple seat is the accessible anchor.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Row C seats")).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Create layout draft" }));
+
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+      organizerId: "org-1",
+      layout: expect.objectContaining({
+        name: "Synthetic Hall reserved floor",
+        sections: [expect.objectContaining({ code: "FLOOR", rows: expect.arrayContaining([
+          expect.objectContaining({ code: "A" }),
+          expect.objectContaining({ code: "C" }),
+        ]) })],
+      }),
+    }));
+    const submitted = onCreate.mock.calls[0][0].layout.sections[0].rows;
+    expect(submitted).toHaveLength(3);
+    expect(submitted.find((row: { code: string }) => row.code === "A")?.seats).toHaveLength(8);
+    expect(submitted.find((row: { code: string }) => row.code === "C")?.seats).toHaveLength(8);
+  });
+});

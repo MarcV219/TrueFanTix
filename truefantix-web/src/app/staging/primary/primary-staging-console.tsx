@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import VenueLayoutEditor from "@/components/primary/venue-layout-editor";
 
 type Actor = { id: string; email: string; firstName: string | null; lastName: string | null; role: "USER" | "ADMIN" };
 type TicketType = {
@@ -223,6 +224,26 @@ export default function PrimaryStagingConsole() {
     await runAction({ action: "createTicketType", organizerId: organizer.id, eventId: ticketEventId, ...values }, "Ticket type created.");
   }
 
+  async function createVenueLayout(input: { organizerId: string; layout: unknown }) {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/staging/primary/layouts", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-csrf-token": csrfToken() },
+        body: JSON.stringify(input),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Unable to create layout draft.");
+      setNotice("Reserved-seating layout draft created. Publish it separately when it is ready for event binding.");
+      return true;
+    } catch (error) {
+      setNotice(messageFor(error));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const ownerOrganizers = state?.organizers.filter((organizer) => organizer.memberships.some((member) => member.userId === actor?.id && member.role === "OWNER")) ?? [];
   const draftEvents = ownerOrganizers.flatMap((organizer) => organizer.events.filter((event) => event.status === "DRAFT"));
 
@@ -307,6 +328,8 @@ export default function PrimaryStagingConsole() {
             </div>
             <button className={`${buttonClass} mt-4`} disabled={busy || !ticketEventId}>Create ticket type</button>
           </form>
+
+          <VenueLayoutEditor organizers={ownerOrganizers} busy={busy} onCreate={createVenueLayout} />
         </>
       )}
 
