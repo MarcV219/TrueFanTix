@@ -97,6 +97,37 @@ describe("event seat hold contract", () => {
     }));
   });
 
+  it("allows only one concurrent exact claim to win for the same seat and snapshot", async () => {
+    const inventory = [{ ...seat("seat-1"), status: "AVAILABLE" as "AVAILABLE" | "HELD", holdExpiresAt: null as Date | null }];
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockImplementation(async () => inventory.map(({ holdExpiresAt: _holdExpiresAt, ...item }) => ({ ...item }))),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: any; data: any }) => {
+          const eligible = inventory.filter((item) => item.eventId === where.eventId
+            && (!where.layoutSnapshotId || item.layoutSnapshotId === where.layoutSnapshotId)
+            && (!where.id || where.id.in.includes(item.id))
+            && item.status === where.status
+            && (!where.holdExpiresAt || (item.holdExpiresAt && item.holdExpiresAt <= where.holdExpiresAt.lte)));
+          eligible.forEach((item) => Object.assign(item, data));
+          return { count: eligible.length };
+        }),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    const results = await Promise.allSettled([
+      service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "race-1", expiresAt }),
+      service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "race-2", expiresAt }),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")[0]).toMatchObject({
+      reason: expect.objectContaining({ message: "SEAT_HOLD_CONFLICT" }),
+    });
+    expect(inventory[0]).toMatchObject({ status: "HELD" });
+  });
+
   it("reclaims expired holds before an exact-seat conditional claim", async () => {
     const { tx, service } = fixture([seat("seat-1")]);
 
