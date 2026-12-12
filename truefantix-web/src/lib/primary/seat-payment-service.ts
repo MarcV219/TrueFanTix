@@ -1,0 +1,60 @@
+import { recordPrimaryAuditAndOutbox } from "./audit-outbox";
+import type { PrimaryPreflightCapability } from "./config";
+import { PrimaryDomainError } from "./organizer-service";
+
+type SeatPaymentTx = {
+  primaryEventSeatInventory: { updateMany(args: object): Promise<{ count: number }> };
+};
+type SeatPaymentDb = {
+  $transaction<T>(fn: (tx: SeatPaymentTx) => Promise<T>, options: { isolationLevel: "Serializable" }): Promise<T>;
+};
+
+function required(value: string, code: string) {
+  const normalized = value.trim();
+  if (!normalized) throw new PrimaryDomainError(code);
+  return normalized;
+}
+
+function uniqueSeatIds(seatIds: string[]) {
+  if (seatIds.length === 0) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
+  if (new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
+}
+
+/**
+ * Converts one exact, unexpired seat hold to SOLD only after the caller's
+ * existing order/payment flow reaches its terminal payment step. The
+ * conditional update and audit/outbox write share a serializable transaction.
+ */
+export class PrimaryEventSeatPaymentService {
+  constructor(private readonly db: SeatPaymentDb, private readonly capability: PrimaryPreflightCapability, private readonly clock: () => Date = () => new Date()) {}
+
+  finalizeHeldSeats(input: { actorUserId: string; organizerId: string; eventId: string; orderId: string; seatIds: string[]; holdToken: string; requestId: string }) {
+    uniqueSeatIds(input.seatIds);
+    const holdToken = required(input.holdToken, "SEAT_HOLD_TOKEN_REQUIRED");
+    const orderId = required(input.orderId, "SEAT_ORDER_REQUIRED");
+    const now = this.clock();
+
+    return this.db.$transaction(async (tx) => {
+      const sold = await tx.primaryEventSeatInventory.updateMany({
+        where: { eventId: input.eventId, id: { in: input.seatIds }, status: "HELD", holdToken, holdExpiresAt: { gt: now } },
+        data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
+      });
+      if (sold.count !== input.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_NOT_PAYABLE");
+      await recordPrimaryAuditAndOutbox(this.capability, tx as never, {
+        organizerId: input.organizerId,
+        eventId: input.eventId,
+        actorUserId: input.actorUserId,
+        actorType: "SYSTEM",
+        action: "EVENT_SEATS_SOLD",
+        targetType: "PrimaryEventSeatInventory",
+        targetId: `${input.eventId}:${holdToken}`,
+        after: { eventId: input.eventId, organizerId: input.organizerId, status: "SOLD", quantity: input.seatIds.length },
+        requestId: input.requestId,
+        topic: "primary.event-seat.sold",
+        payload: { organizerId: input.organizerId, eventId: input.eventId, orderId, seatIds: input.seatIds, holdToken },
+        idempotencyKey: `${input.requestId}:event-seats-sold`,
+      });
+      return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: sold.count };
+    }, { isolationLevel: "Serializable" });
+  }
+}

@@ -1,0 +1,43 @@
+jest.mock("@/lib/primary/audit-outbox", () => ({ recordPrimaryAuditAndOutbox: jest.fn().mockResolvedValue({}) }));
+
+import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
+import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
+
+const now = new Date("2026-12-12T12:00:00.000Z");
+const input = { actorUserId: "user-1", organizerId: "org-1", eventId: "event-1", orderId: "order-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1", requestId: "request-1" };
+
+function fixture(changedCount = 2) {
+  const tx = { primaryEventSeatInventory: { updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
+  const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>, _options: unknown) => callback(tx)) };
+  return { tx, db, service: new PrimaryEventSeatPaymentService(db as never, {} as never, () => now) };
+}
+
+describe("primary event-seat payment finalization", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("atomically marks an unexpired matching hold SOLD and records an outbox-backed audit", async () => {
+    const { tx, db, service } = fixture();
+
+    await expect(service.finalizeHeldSeats(input)).resolves.toEqual({ eventId: "event-1", orderId: "order-1", seatIds: ["seat-1", "seat-2"], soldCount: 2 });
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
+      data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
+    });
+    expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_SOLD", topic: "primary.event-seat.sold", payload: expect.objectContaining({ orderId: "order-1", seatIds: ["seat-1", "seat-2"] }) }));
+  });
+
+  it("rejects an already-sold, expired, or differently-held seat before audit/outbox mutation", async () => {
+    const { service } = fixture(1);
+
+    await expect(service.finalizeHeldSeats(input)).rejects.toThrow("SEAT_HOLD_NOT_PAYABLE");
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("rejects duplicate seat identifiers without starting a transaction", async () => {
+    const { db, service } = fixture();
+
+    expect(() => service.finalizeHeldSeats({ ...input, seatIds: ["seat-1", "seat-1"] })).toThrow("DUPLICATE_SEAT_SELECTION");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+});
