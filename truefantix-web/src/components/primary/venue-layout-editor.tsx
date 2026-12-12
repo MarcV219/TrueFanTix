@@ -3,6 +3,7 @@
 import { FormEvent, useMemo, useState } from "react";
 
 type OrganizerOption = { id: string; displayName: string; status: string };
+type SeatFlags = { accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean };
 type LayoutInput = {
   name: string;
   sections: Array<{ code: string; name: string; kind: "RESERVED_SEATING"; rows: Array<{ code: string; label: string; seats: Array<{ code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean }> }> }>;
@@ -22,10 +23,24 @@ function rowCode(index: number) {
   return String.fromCharCode("A".charCodeAt(0) + index);
 }
 
+function defaultSeatFlags(rowIndex: number, seatIndex: number, seatCount: number): SeatFlags {
+  return {
+    accessibility: rowIndex === 0 && seatIndex === 0,
+    companionAllowed: rowIndex === 0 && seatIndex === 1,
+    isAisle: seatIndex === 0 || seatIndex === seatCount - 1,
+    obstructedView: false,
+  };
+}
+
 export default function VenueLayoutEditor({ organizers, busy = false, onCreate }: Props) {
   const [organizerId, setOrganizerId] = useState("");
   const [name, setName] = useState("Synthetic Hall reserved floor");
   const [rows, setRows] = useState([8, 8]);
+  const [selectedSeat, setSelectedSeat] = useState("A1");
+  const [seatFlags, setSeatFlags] = useState<Record<string, SeatFlags>>({});
+  const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
+  const selectedSeatIndex = Number(selectedSeat.slice(1)) - 1;
+  const selectedFlags = seatFlags[selectedSeat] ?? defaultSeatFlags(selectedRowIndex, selectedSeatIndex, rows[selectedRowIndex] ?? 0);
   const layout = useMemo<LayoutInput>(() => ({
     name,
     sections: [{
@@ -35,22 +50,35 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
       rows: rows.map((seatCount, index) => ({
         code: rowCode(index),
         label: `Row ${rowCode(index)}`,
-        seats: Array.from({ length: seatCount }, (_, seatIndex) => ({
+        seats: Array.from({ length: seatCount }, (_, seatIndex) => {
+          const seatKey = `${rowCode(index)}${seatIndex + 1}`;
+          const flags = seatFlags[seatKey] ?? defaultSeatFlags(index, seatIndex, seatCount);
+          return ({
           code: String(seatIndex + 1),
-          label: `${rowCode(index)}${seatIndex + 1}`,
-          accessibility: index === 0 && seatIndex === 0,
-          companionAllowed: index === 0 && seatIndex === 1,
-          isAisle: seatIndex === 0 || seatIndex === seatCount - 1,
-          obstructedView: false,
-        })),
+          label: seatKey,
+          ...flags,
+        });
+        }),
       })),
     }],
-  }), [name, rows]);
+  }), [name, rows, seatFlags]);
+
+  function updateSelectedSeat(update: Partial<SeatFlags>) {
+    setSeatFlags((current) => {
+      const next = { ...selectedFlags, ...update };
+      if (!next.accessibility) next.companionAllowed = false;
+      return { ...current, [selectedSeat]: next };
+    });
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const created = await onCreate({ organizerId, layout });
-    if (created) setRows([8, 8]);
+    if (created) {
+      setRows([8, 8]);
+      setSelectedSeat("A1");
+      setSeatFlags({});
+    }
   }
 
   return (
@@ -74,12 +102,24 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
           {rows.map((seatCount, index) => <div className="flex items-center gap-2" key={rowCode(index)}>
             <span className="w-12 text-xs font-bold">Row {rowCode(index)}</span>
             <div className="flex flex-wrap gap-1" aria-label={`Row ${rowCode(index)} seats`}>
-              {Array.from({ length: seatCount }, (_, seatIndex) => <span className={`h-6 w-6 rounded text-center text-xs leading-6 ${index === 0 && seatIndex === 0 ? "bg-violet-700 text-white" : "bg-white ring-1 ring-slate-300"}`} key={seatIndex}>{seatIndex + 1}</span>)}
+              {Array.from({ length: seatCount }, (_, seatIndex) => {
+                const seatKey = `${rowCode(index)}${seatIndex + 1}`;
+                const flags = seatFlags[seatKey] ?? defaultSeatFlags(index, seatIndex, seatCount);
+                return <button type="button" aria-pressed={selectedSeat === seatKey} aria-label={`Edit seat ${seatKey}`} className={`h-6 w-6 rounded text-center text-xs leading-6 ${selectedSeat === seatKey ? "ring-2 ring-violet-500" : ""} ${flags.obstructedView ? "bg-amber-200 text-slate-900" : flags.accessibility ? "bg-violet-700 text-white" : "bg-white ring-1 ring-slate-300"}`} key={seatIndex} onClick={() => setSelectedSeat(seatKey)}>{seatIndex + 1}</button>;
+              })}
             </div>
           </div>)}
         </div>
       </div>
-      <p className="mt-2 text-xs text-slate-600">{rows.length} row(s) · {rows.reduce((total, count) => total + count, 0)} seats · purple seat is the accessible anchor.</p>
+      <p className="mt-2 text-xs text-slate-600">{rows.length} row(s) · {rows.reduce((total, count) => total + count, 0)} seats · purple indicates accessible; amber indicates obstructed view.</p>
+      <fieldset className="mt-4 grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
+        <legend className="px-1 text-sm font-semibold">Seat {selectedSeat} settings</legend>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedFlags.accessibility} onChange={(event) => updateSelectedSeat({ accessibility: event.target.checked })} />Accessible</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedFlags.companionAllowed} disabled={!selectedFlags.accessibility} onChange={(event) => updateSelectedSeat({ companionAllowed: event.target.checked })} />Companion allowed</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedFlags.isAisle} onChange={(event) => updateSelectedSeat({ isAisle: event.target.checked })} />Aisle seat</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedFlags.obstructedView} onChange={(event) => updateSelectedSeat({ obstructedView: event.target.checked })} />Obstructed view</label>
+        {!selectedFlags.accessibility && <p className="sm:col-span-2 text-xs text-slate-600">Companion seating requires an accessible seat.</p>}
+      </fieldset>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={secondaryButtonClass} disabled={busy || rows.length >= 26} onClick={() => setRows((current) => [...current, 8])}>Add row</button>
         <button type="button" className={secondaryButtonClass} disabled={busy || rows.length <= 1} onClick={() => setRows((current) => current.slice(0, -1))}>Remove last row</button>

@@ -9,9 +9,9 @@ describe("venue layout editor", () => {
     const user = userEvent.setup();
     render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={onCreate} />);
 
-    expect(screen.getByText("2 row(s) · 16 seats · purple seat is the accessible anchor.")).toBeInTheDocument();
+    expect(screen.getByText("2 row(s) · 16 seats · purple indicates accessible; amber indicates obstructed view.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add row" }));
-    expect(screen.getByText("3 row(s) · 24 seats · purple seat is the accessible anchor.")).toBeInTheDocument();
+    expect(screen.getByText("3 row(s) · 24 seats · purple indicates accessible; amber indicates obstructed view.")).toBeInTheDocument();
     expect(screen.getByLabelText("Row C seats")).toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
@@ -31,5 +31,22 @@ describe("venue layout editor", () => {
     expect(submitted).toHaveLength(3);
     expect(submitted.find((row: { code: string }) => row.code === "A")?.seats).toHaveLength(8);
     expect(submitted.find((row: { code: string }) => row.code === "C")?.seats).toHaveLength(8);
+  });
+
+  it("persists edited seat flags and prevents companion seating without accessibility", async () => {
+    const onCreate = jest.fn().mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={onCreate} />);
+
+    await user.click(screen.getByRole("button", { name: "Edit seat A1" }));
+    await user.click(screen.getByLabelText("Accessible"));
+    expect(screen.getByLabelText("Companion allowed")).toBeDisabled();
+    expect(screen.getByText("Companion seating requires an accessible seat.")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Obstructed view"));
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Create layout draft" }));
+
+    const editedSeat = onCreate.mock.calls[0][0].layout.sections[0].rows[0].seats[0];
+    expect(editedSeat).toMatchObject({ code: "1", accessibility: false, companionAllowed: false, obstructedView: true });
   });
 });
