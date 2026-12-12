@@ -1,4 +1,12 @@
-import { materializeEventLayoutInventory } from "@/lib/primary/event-layout-service";
+jest.mock("@/lib/primary/authorization", () => ({
+  authorizePrimaryEvent: jest.fn().mockResolvedValue({}),
+}));
+jest.mock("@/lib/primary/audit-outbox", () => ({
+  recordPrimaryAuditAndOutbox: jest.fn(),
+}));
+
+import { PrimaryEventLayoutService, materializeEventLayoutInventory } from "@/lib/primary/event-layout-service";
+import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
 
 describe("primary event layout inventory materialization", () => {
   it("copies source attributes and preserves blocked or production-killed inventory deterministically", () => {
@@ -30,5 +38,36 @@ describe("primary event layout inventory materialization", () => {
       expect.objectContaining({ venueGaZoneId: "ga-blocked", zoneCode: "GA-HOLD", capacity: 10, status: "BLOCKED", blockedReason: "HOLD" }),
     ]);
     expect(result.seats.every((seat) => seat.organizerId === "org-1" && seat.eventId === "event-1" && seat.layoutSnapshotId === "snapshot-1")).toBe(true);
+  });
+
+  it("replays a matching snapshot without mutating inventory or emitting new audit evidence", async () => {
+    const snapshot = Object.freeze({ id: "snapshot-1", eventId: "event-1", venueLayoutId: "layout-1" });
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
+      primaryEventLayoutSnapshot: {
+        findUnique: jest.fn().mockResolvedValue(snapshot),
+        create: jest.fn(),
+      },
+      primaryVenueLayout: { findFirst: jest.fn() },
+      primaryEventSeatInventory: { createMany: jest.fn() },
+      primaryEventGaZoneInventory: { createMany: jest.fn() },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventLayoutService(db as never, {} as never);
+
+    await expect(service.bindAndMaterialize({
+      actor: { id: "user-1", role: "USER" },
+      organizerId: "org-1",
+      eventId: "event-1",
+      venueLayoutId: "layout-1",
+      requestId: "replay-request",
+    })).resolves.toEqual({ snapshot, replayed: true });
+
+    expect(tx.primaryEventLayoutSnapshot.create).not.toHaveBeenCalled();
+    expect(tx.primaryVenueLayout.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.createMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventGaZoneInventory.createMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 });
