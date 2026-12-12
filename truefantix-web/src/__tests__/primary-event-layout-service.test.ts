@@ -70,4 +70,33 @@ describe("primary event layout inventory materialization", () => {
     expect(tx.primaryEventGaZoneInventory.createMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
+
+  it("creates a versioned, detached snapshot and materializes reserved seats and GA inventory", async () => {
+    const sourceConfiguration = { name: "Small Hall", sections: [{ code: "ORCH", rows: [{ code: "A", seats: [{ code: "A-1" }] }] }] };
+    const snapshot = { id: "snapshot-1", eventId: "event-1", venueLayoutId: "layout-1" };
+    const layout = {
+      id: "layout-1", name: "Small Hall", version: 3, configurationHash: "a".repeat(64), configurationJson: sourceConfiguration,
+      sections: [{ code: "ORCH", rows: [{ code: "A", seats: [{ id: "seat-1", code: "A-1", label: "A1", accessibility: true, companionAllowed: true, isAisle: true, obstructedView: false, status: "ACTIVE", blockedReason: null, killedAt: null }] }], gaZones: [{ id: "zone-1", code: "GA", capacity: 75, status: "ACTIVE", blockedReason: null, killedAt: null }] }],
+    };
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
+      primaryEventLayoutSnapshot: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue(snapshot) },
+      primaryVenueLayout: { findFirst: jest.fn().mockResolvedValue(layout) },
+      primaryEventSeatInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      primaryEventGaZoneInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventLayoutService(db as never, {} as never);
+
+    await expect(service.bindAndMaterialize({ actor: { id: "user-1", role: "USER" }, organizerId: "org-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: "bind-request" })).resolves.toMatchObject({ snapshot, replayed: false, seatCount: 1, gaZoneCount: 1 });
+
+    const snapshotData = tx.primaryEventLayoutSnapshot.create.mock.calls[0][0].data;
+    expect(snapshotData).toMatchObject({ sourceLayoutName: "Small Hall", sourceLayoutVersion: 3, sourceConfigurationHash: "a".repeat(64), configurationJson: sourceConfiguration });
+    expect(snapshotData.configurationJson).not.toBe(sourceConfiguration);
+    sourceConfiguration.name = "Mutated after bind";
+    expect(snapshotData.configurationJson).toMatchObject({ name: "Small Hall" });
+    expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueSeatId: "seat-1", seatCode: "A-1", label: "A1", accessibility: true, companionAllowed: true, status: "AVAILABLE", layoutSnapshotId: "snapshot-1" })] });
+    expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueGaZoneId: "zone-1", zoneCode: "GA", capacity: 75, status: "AVAILABLE", layoutSnapshotId: "snapshot-1" })] });
+  });
 });
