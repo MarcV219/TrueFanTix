@@ -47,4 +47,14 @@ describe("primary event-seat cancellation", () => {
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
+
+  it("fails closed when a prior cancellation uses a different cancellation key", async () => {
+    const seats = ["seat-1", "seat-2"].map((id) => ({ id, eventId: "event-1", status: "CANCELLED" as const, admittedAt: null, cancellationKey: "cancel-prior" }));
+    const { tx, service } = fixture(seats);
+
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_NOT_ALLOWED");
+
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
 });
