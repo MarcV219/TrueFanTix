@@ -5,6 +5,7 @@ import { PrimaryDomainError } from "./organizer-service";
 type SeatPaymentTx = {
   primaryOrder: { findFirst(args: object): Promise<{ id: string } | null> };
   primaryPaymentAttempt: { findFirst(args: object): Promise<{ id: string } | null> };
+  primaryOutboxMessage: { findUnique(args: object): Promise<{ payloadJson: unknown } | null> };
   primaryEventSeatInventory: { updateMany(args: object): Promise<{ count: number }> };
 };
 type SeatPaymentDb = {
@@ -36,8 +37,15 @@ export class PrimaryEventSeatPaymentService {
     const orderId = required(input.orderId, "SEAT_ORDER_REQUIRED");
     const paymentAttemptId = required(input.paymentAttemptId, "SEAT_PAYMENT_ATTEMPT_REQUIRED");
     const now = this.clock();
+    const idempotencyKey = `${input.requestId}:event-seats-sold`;
 
     return this.db.$transaction(async (tx) => {
+      const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
+      if (replay) {
+        const payload = replay.payloadJson as Partial<{ organizerId: string; eventId: string; orderId: string; paymentAttemptId: string; seatIds: string[]; holdToken: string }>;
+        if (payload.organizerId !== input.organizerId || payload.eventId !== input.eventId || payload.orderId !== orderId || payload.paymentAttemptId !== paymentAttemptId || payload.holdToken !== holdToken || JSON.stringify(payload.seatIds) !== JSON.stringify(input.seatIds)) throw new PrimaryDomainError("SEAT_FINALIZATION_IDEMPOTENCY_CONFLICT");
+        return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: input.seatIds.length, replayed: true };
+      }
       const order = await tx.primaryOrder.findFirst({ where: { id: orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.actorUserId, status: "PAID" }, select: { id: true } });
       if (!order) throw new PrimaryDomainError("SEAT_ORDER_NOT_PAYABLE");
       const payment = await tx.primaryPaymentAttempt.findFirst({ where: { id: paymentAttemptId, orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.actorUserId, status: "SUCCEEDED" }, select: { id: true } });
@@ -59,9 +67,9 @@ export class PrimaryEventSeatPaymentService {
         requestId: input.requestId,
         topic: "primary.event-seat.sold",
         payload: { organizerId: input.organizerId, eventId: input.eventId, orderId, paymentAttemptId, seatIds: input.seatIds, holdToken },
-        idempotencyKey: `${input.requestId}:event-seats-sold`,
+        idempotencyKey,
       });
-      return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: sold.count };
+      return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: sold.count, replayed: false };
     }, { isolationLevel: "Serializable" });
   }
 }
