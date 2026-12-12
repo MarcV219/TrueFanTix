@@ -7,6 +7,7 @@ import { assertPrimaryPreflightCapability } from "./config";
 import { PrimaryDomainError } from "./organizer-service";
 import type { PrimaryOrderInternalCapability } from "./order-service";
 import { PrimaryOrderService } from "./order-service";
+import { bindPaymentSeatHoldInTransaction } from "./payment-seat-hold-binding-service";
 
 type Tx = Prisma.TransactionClient;
 type Db = { $transaction<T>(fn: (tx: Tx) => Promise<T>, options?: { isolationLevel?: Prisma.TransactionIsolationLevel }): Promise<T> };
@@ -84,7 +85,7 @@ export class PrimaryPaymentService {
     assertStripeConfig(stripeConfig);
   }
 
-  async createAttempt(input: { internalCapability: PrimaryOrderInternalCapability; organizerId: string; eventId: string; orderId: string; idempotencyKey: string; reconciliationDelayMs?: number }) {
+  async createAttempt(input: { internalCapability: PrimaryOrderInternalCapability; organizerId: string; eventId: string; orderId: string; idempotencyKey: string; reconciliationDelayMs?: number; seatHoldBinding?: { layoutSnapshotId: string; holdToken: string; seatIds: string[] } }) {
     const idempotencyKey = cleanKey(input.idempotencyKey);
     const attempt = await this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "PrimaryOrder" WHERE id = ${input.orderId} FOR UPDATE`;
@@ -99,6 +100,10 @@ export class PrimaryPaymentService {
       const order = await tx.primaryOrder.findFirst({ where: { id: input.orderId, organizerId: input.organizerId, eventId: input.eventId }, include: { reservation: true } });
       if (!order || order.status !== "PAYMENT_PROCESSING" || order.reservation.status !== "PAYMENT_COMMITTED") throw new PrimaryDomainError("ORDER_NOT_PAYMENT_COMMITTED");
       const created = await tx.primaryPaymentAttempt.create({ data: { organizerId: order.organizerId, eventId: order.eventId, buyerUserId: order.buyerUserId, reservationId: order.reservationId, orderId: order.id, expectedAmountMinor: order.grossTotalMinor, currency: order.currency, createIdempotencyKey: idempotencyKey } });
+      if (input.seatHoldBinding) await bindPaymentSeatHoldInTransaction(tx as never, {
+        paymentAttemptId: created.id, organizerId: order.organizerId, eventId: order.eventId, buyerUserId: order.buyerUserId,
+        layoutSnapshotId: input.seatHoldBinding.layoutSnapshotId, holdToken: input.seatHoldBinding.holdToken, seatIds: input.seatHoldBinding.seatIds, now: this.clock(),
+      });
       await this.audit(tx, created, "PAYMENT_ATTEMPT_CREATED", idempotencyKey);
       return created;
     }, { isolationLevel: "Serializable" });
