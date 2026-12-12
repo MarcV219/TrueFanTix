@@ -67,6 +67,13 @@ export class PrimaryEventLayoutService {
       const existing = await tx.primaryEventLayoutSnapshot.findUnique({ where: { eventId: input.eventId } });
       if (existing) {
         if (existing.venueLayoutId !== input.venueLayoutId) throw new PrimaryDomainError("EVENT_LAYOUT_ALREADY_BOUND");
+        const source = await tx.primaryVenueLayout.findFirst({
+          where: { id: input.venueLayoutId, organizerId: input.organizerId },
+          select: { version: true, configurationHash: true },
+        });
+        if (!source || source.version !== existing.sourceLayoutVersion || source.configurationHash !== existing.sourceConfigurationHash) {
+          throw new PrimaryDomainError("EVENT_LAYOUT_SNAPSHOT_SOURCE_CHANGED");
+        }
         return { snapshot: existing, replayed: true };
       }
       const layout = await tx.primaryVenueLayout.findFirst({ where: { id: input.venueLayoutId, organizerId: input.organizerId, status: "PUBLISHED" }, include: { sections: { include: { rows: { include: { seats: true }, orderBy: { sortOrder: "asc" } }, gaZones: true }, orderBy: { sortOrder: "asc" } } } });

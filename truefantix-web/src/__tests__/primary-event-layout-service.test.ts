@@ -9,6 +9,8 @@ import { PrimaryEventLayoutService, materializeEventLayoutInventory } from "@/li
 import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
 
 describe("primary event layout inventory materialization", () => {
+  beforeEach(() => jest.clearAllMocks());
+
   it("copies source attributes and preserves blocked or production-killed inventory deterministically", () => {
     const result = materializeEventLayoutInventory({
       sections: [{
@@ -41,7 +43,7 @@ describe("primary event layout inventory materialization", () => {
   });
 
   it("replays a matching snapshot without mutating inventory or emitting new audit evidence", async () => {
-    const snapshot = Object.freeze({ id: "snapshot-1", eventId: "event-1", venueLayoutId: "layout-1" });
+    const snapshot = Object.freeze({ id: "snapshot-1", eventId: "event-1", venueLayoutId: "layout-1", sourceLayoutVersion: 3, sourceConfigurationHash: "a".repeat(64) });
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([]),
       primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
@@ -49,7 +51,7 @@ describe("primary event layout inventory materialization", () => {
         findUnique: jest.fn().mockResolvedValue(snapshot),
         create: jest.fn(),
       },
-      primaryVenueLayout: { findFirst: jest.fn() },
+      primaryVenueLayout: { findFirst: jest.fn().mockResolvedValue({ version: 3, configurationHash: "a".repeat(64) }) },
       primaryTicketType: { findFirst: jest.fn() },
       primaryEventPriceTier: { create: jest.fn() },
       primaryEventSeatInventory: { createMany: jest.fn() },
@@ -67,7 +69,7 @@ describe("primary event layout inventory materialization", () => {
     })).resolves.toEqual({ snapshot, replayed: true });
 
     expect(tx.primaryEventLayoutSnapshot.create).not.toHaveBeenCalled();
-    expect(tx.primaryVenueLayout.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryVenueLayout.findFirst).toHaveBeenCalledWith({ where: { id: "layout-1", organizerId: "org-1" }, select: { version: true, configurationHash: true } });
     expect(tx.primaryTicketType.findFirst).not.toHaveBeenCalled();
     expect(tx.primaryEventPriceTier.create).not.toHaveBeenCalled();
     expect(tx.primaryEventSeatInventory.createMany).not.toHaveBeenCalled();
@@ -126,5 +128,29 @@ describe("primary event layout inventory materialization", () => {
       .rejects.toThrow("EVENT_LAYOUT_ALREADY_BOUND");
     expect(tx.primaryVenueLayout.findFirst).not.toHaveBeenCalled();
     expect(tx.primaryEventPriceTier.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a changed layout fingerprint without mutating the existing snapshot inventory", async () => {
+    const existing = { id: "snapshot-1", eventId: "event-1", venueLayoutId: "layout-1", sourceLayoutVersion: 3, sourceConfigurationHash: "a".repeat(64) };
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
+      primaryEventLayoutSnapshot: { findUnique: jest.fn().mockResolvedValue(existing), create: jest.fn() },
+      primaryVenueLayout: { findFirst: jest.fn().mockResolvedValue({ version: 4, configurationHash: "b".repeat(64) }) },
+      primaryTicketType: { findFirst: jest.fn() },
+      primaryEventPriceTier: { create: jest.fn() },
+      primaryEventSeatInventory: { createMany: jest.fn() },
+      primaryEventGaZoneInventory: { createMany: jest.fn() },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventLayoutService(db as never, {} as never);
+
+    await expect(service.bindAndMaterialize({ actor: { id: "user-1", role: "USER" }, organizerId: "org-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: "mutated-source-request" }))
+      .rejects.toThrow("EVENT_LAYOUT_SNAPSHOT_SOURCE_CHANGED");
+    expect(tx.primaryEventLayoutSnapshot.create).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.createMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventGaZoneInventory.createMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventPriceTier.create).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 });
