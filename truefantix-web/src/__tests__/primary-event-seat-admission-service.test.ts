@@ -8,8 +8,11 @@ import { PrimaryEventSeatAdmissionService } from "@/lib/primary/seat-admission-s
 const now = new Date("2026-12-12T12:00:00.000Z");
 const input = { actor: { id: "scanner-1", role: "USER" as const }, organizerId: "org-1", eventId: "event-1", seatIds: ["seat-1", "seat-2"], requestId: "scan-1" };
 
-function fixture(changedCount = 2) {
-  const tx = { primaryEventSeatInventory: { updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
+function fixture(changedCount = 2, replayPayload: unknown = null) {
+  const tx = {
+    primaryOutboxMessage: { findUnique: jest.fn().mockResolvedValue(replayPayload === null ? null : { payloadJson: replayPayload }) },
+    primaryEventSeatInventory: { updateMany: jest.fn().mockResolvedValue({ count: changedCount }) },
+  };
   const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>, _options: unknown) => callback(tx)) };
   return { tx, db, service: new PrimaryEventSeatAdmissionService(db as never, {} as never, () => now) };
 }
@@ -20,7 +23,7 @@ describe("primary event-seat admission scans", () => {
   it("authorizes scanner access, marks SOLD seats admitted, and records audit/outbox evidence", async () => {
     const { tx, db, service } = fixture();
 
-    await expect(service.admitSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], admittedAt: now });
+    await expect(service.admitSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], admittedAt: now, replayed: false });
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
     expect(authorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({ allowedRoles: ["OWNER", "EVENT_MANAGER", "SCANNER"], allowPlatformAdmin: false }));
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
@@ -34,6 +37,23 @@ describe("primary event-seat admission scans", () => {
     const { service } = fixture(1);
 
     await expect(service.admitSoldSeats(input)).rejects.toThrow("SEAT_NOT_ADMISSIBLE");
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("replays a matching persisted scan without a second inventory or audit mutation", async () => {
+    const { tx, service } = fixture(2, { organizerId: "org-1", eventId: "event-1", seatIds: ["seat-1", "seat-2"], admittedAt: now.toISOString() });
+
+    await expect(service.admitSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], admittedAt: now, replayed: true });
+    expect(tx.primaryOutboxMessage.findUnique).toHaveBeenCalledWith({ where: { idempotencyKey: "scan-1:event-seats-admitted" }, select: { payloadJson: true } });
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when a scan request ID is replayed for a different seat scope", async () => {
+    const { tx, service } = fixture(2, { organizerId: "org-1", eventId: "event-1", seatIds: ["seat-1"], admittedAt: now.toISOString() });
+
+    await expect(service.admitSoldSeats(input)).rejects.toThrow("SEAT_ADMISSION_IDEMPOTENCY_CONFLICT");
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 

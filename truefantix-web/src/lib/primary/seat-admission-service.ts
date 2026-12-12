@@ -5,6 +5,7 @@ import type { PrimaryPreflightCapability } from "./config";
 import { PrimaryDomainError } from "./organizer-service";
 
 type SeatAdmissionTx = {
+  primaryOutboxMessage: { findUnique(args: object): Promise<{ payloadJson: unknown } | null> };
   primaryEventSeatInventory: { updateMany(args: object): Promise<{ count: number }> };
 };
 type SeatAdmissionDb = {
@@ -24,8 +25,18 @@ export class PrimaryEventSeatAdmissionService {
   admitSoldSeats(input: { actor: Actor; organizerId: string; eventId: string; seatIds: string[]; requestId: string }) {
     uniqueSeatIds(input.seatIds);
     const admittedAt = this.clock();
+    const idempotencyKey = `${input.requestId}:event-seats-admitted`;
     return this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "EVENT_MANAGER", "SCANNER"], capability: this.capability, allowPlatformAdmin: false });
+      const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
+      if (replay) {
+        const payload = replay.payloadJson as Partial<{ organizerId: string; eventId: string; seatIds: string[]; admittedAt: string }>;
+        const replayedAt = typeof payload.admittedAt === "string" ? new Date(payload.admittedAt) : undefined;
+        if (payload.organizerId !== input.organizerId || payload.eventId !== input.eventId || JSON.stringify(payload.seatIds) !== JSON.stringify(input.seatIds) || !replayedAt || Number.isNaN(replayedAt.getTime())) {
+          throw new PrimaryDomainError("SEAT_ADMISSION_IDEMPOTENCY_CONFLICT");
+        }
+        return { eventId: input.eventId, seatIds: input.seatIds, admittedAt: replayedAt, replayed: true };
+      }
       const admitted = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, id: { in: input.seatIds }, status: "SOLD", admittedAt: null },
         data: { admittedAt },
@@ -43,9 +54,9 @@ export class PrimaryEventSeatAdmissionService {
         requestId: input.requestId,
         topic: "primary.event-seat.admitted",
         payload: { organizerId: input.organizerId, eventId: input.eventId, seatIds: input.seatIds, admittedAt: admittedAt.toISOString() },
-        idempotencyKey: `${input.requestId}:event-seats-admitted`,
+        idempotencyKey,
       });
-      return { eventId: input.eventId, seatIds: input.seatIds, admittedAt };
+      return { eventId: input.eventId, seatIds: input.seatIds, admittedAt, replayed: false };
     }, { isolationLevel: "Serializable" });
   }
 }
