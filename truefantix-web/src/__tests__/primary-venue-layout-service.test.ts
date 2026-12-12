@@ -17,4 +17,10 @@ describe("primary venue layout import normalization", () => {
     expect(() => normalizeVenueLayoutImport(duplicate)).toThrow(PrimaryDomainError);
     expect(() => normalizeVenueLayoutImport({ name: "Bad", sections: [{ code: "GA", name: "GA", kind: "GENERAL_ADMISSION", rows: [], gaZone: { code: "GA", name: "GA", capacity: 0 } }] })).toThrow("INVALID_GA_CAPACITY");
   });
+
+  it("rejects missing reserved rows or seats and GA sections without a zone", () => {
+    expect(() => normalizeVenueLayoutImport({ name: "Missing rows", sections: [{ code: "A", name: "A", kind: "RESERVED_SEATING", rows: [] }] })).toThrow("INVALID_RESERVED_SECTION");
+    expect(() => normalizeVenueLayoutImport({ name: "Missing seats", sections: [{ code: "A", name: "A", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [] }] }] })).toThrow("INVALID_ROW_SEATS");
+    expect(() => normalizeVenueLayoutImport({ name: "Missing GA", sections: [{ code: "GA", name: "GA", kind: "GENERAL_ADMISSION" }] })).toThrow("INVALID_GA_SECTION");
+  });
 });
