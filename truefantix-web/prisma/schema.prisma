@@ -248,6 +248,7 @@ enum PrimaryEventSeatStatus {
   AVAILABLE
   HELD
   SOLD
+  CANCELLED
   BLOCKED
   PRODUCTION_KILLED
 }
@@ -857,6 +858,8 @@ model PrimaryEventSeatInventory {
   holdToken        String?
   holdExpiresAt    DateTime?
   admittedAt       DateTime?
+  cancellationKey  String?
+  cancelledAt      DateTime?
   blockedReason    String?
   killedAt         DateTime?
   createdAt        DateTime               @default(now())
@@ -873,6 +876,7 @@ model PrimaryEventSeatInventory {
   @@index([organizerId, eventId, status])
   @@index([eventId, status, holdExpiresAt])
   @@index([eventId, admittedAt])
+  @@index([eventId, cancellationKey])
   @@index([holdToken])
   @@index([priceTierId, status])
 }

@@ -1,0 +1,50 @@
+jest.mock("@/lib/primary/authorization", () => ({ authorizePrimaryEvent: jest.fn().mockResolvedValue({}) }));
+jest.mock("@/lib/primary/audit-outbox", () => ({ recordPrimaryAuditAndOutbox: jest.fn().mockResolvedValue({}) }));
+
+import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
+import { authorizePrimaryEvent } from "@/lib/primary/authorization";
+import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
+
+const now = new Date("2026-12-12T12:00:00.000Z");
+const input = { actor: { id: "manager-1", role: "USER" as const }, organizerId: "org-1", eventId: "event-1", seatIds: ["seat-1", "seat-2"], cancellationKey: "cancel-1", refundId: "refund-1", requestId: "request-1" };
+type TestSeat = { id: string; eventId: string; status: "SOLD" | "CANCELLED" | "HELD"; admittedAt: Date | null; cancellationKey: string | null };
+const sold = (id: string): TestSeat => ({ id, eventId: "event-1", status: "SOLD", admittedAt: null, cancellationKey: null });
+
+function fixture(seats: TestSeat[] = [sold("seat-1"), sold("seat-2")], changedCount = seats.length) {
+  const tx = { primaryEventSeatInventory: { findMany: jest.fn().mockResolvedValue(seats), updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
+  const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>, _options: unknown) => callback(tx)) };
+  return { tx, db, service: new PrimaryEventSeatCancellationService(db as never, {} as never, () => now) };
+}
+
+describe("primary event-seat cancellation", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("authorizes cancellation, transitions unscanned sold seats, and records refund-aware audit/outbox evidence", async () => {
+    const { tx, service } = fixture();
+
+    await expect(service.cancelSoldSeats(input)).resolves.toEqual(expect.objectContaining({ replayed: false, cancelledAt: now }));
+    expect(authorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({ allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], allowPlatformAdmin: false }));
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "SOLD", admittedAt: null },
+      data: { status: "CANCELLED", cancellationKey: "cancel-1", cancelledAt: now },
+    });
+    expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_CANCELLED", payload: expect.objectContaining({ refundId: "refund-1" }) }));
+  });
+
+  it("replays an identical prior cancellation without a second inventory or audit mutation", async () => {
+    const seats = ["seat-1", "seat-2"].map((id) => ({ id, eventId: "event-1", status: "CANCELLED" as const, admittedAt: null, cancellationKey: "cancel-1" }));
+    const { tx, service } = fixture(seats);
+
+    await expect(service.cancelSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], cancellationKey: "cancel-1", replayed: true });
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("rejects held or already-admitted seats without mutation", async () => {
+    const { tx, service } = fixture([{ ...sold("seat-1"), admittedAt: now }, sold("seat-2")]);
+
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_NOT_ALLOWED");
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+});
