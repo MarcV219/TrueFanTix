@@ -11,7 +11,7 @@ type SourceSeatStatus = "ACTIVE" | "BLOCKED" | "PRODUCTION_KILLED";
 type SourceSeat = { id: string; code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean; status: SourceSeatStatus; blockedReason: string | null; killedAt: Date | null };
 type SourceGaZone = { id: string; code: string; capacity: number; status: SourceSeatStatus; blockedReason: string | null; killedAt: Date | null };
 type SourceLayout = { sections: Array<{ code: string; rows: Array<{ code: string; seats: SourceSeat[] }>; gaZones: SourceGaZone[] }> };
-type InventoryScope = { organizerId: string; eventId: string; layoutSnapshotId: string };
+type InventoryScope = { organizerId: string; eventId: string; layoutSnapshotId: string; priceTierId?: string };
 
 function copySnapshotConfiguration(configuration: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
   if (configuration === null) return Prisma.JsonNull;
@@ -26,6 +26,7 @@ function copySnapshotConfiguration(configuration: unknown): Prisma.InputJsonValu
 export function materializeEventLayoutInventory(layout: SourceLayout, scope: InventoryScope) {
   const seats = layout.sections.flatMap((section) => section.rows.flatMap((row) => row.seats.map((seat) => ({
     ...scope,
+    priceTierId: scope.priceTierId ?? null,
     venueSeatId: seat.id,
     sectionCode: section.code,
     rowCode: row.code,
@@ -41,6 +42,7 @@ export function materializeEventLayoutInventory(layout: SourceLayout, scope: Inv
   }))));
   const zones = layout.sections.flatMap((section) => section.gaZones.map((zone) => ({
     ...scope,
+    priceTierId: scope.priceTierId ?? null,
     venueGaZoneId: zone.id,
     sectionCode: section.code,
     zoneCode: zone.code,
@@ -70,11 +72,20 @@ export class PrimaryEventLayoutService {
       const layout = await tx.primaryVenueLayout.findFirst({ where: { id: input.venueLayoutId, organizerId: input.organizerId, status: "PUBLISHED" }, include: { sections: { include: { rows: { include: { seats: true }, orderBy: { sortOrder: "asc" } }, gaZones: true }, orderBy: { sortOrder: "asc" } } } });
       if (!layout) throw new PrimaryAccessError("NOT_FOUND", 404);
       const snapshot = await tx.primaryEventLayoutSnapshot.create({ data: { organizerId: input.organizerId, eventId: input.eventId, venueLayoutId: layout.id, sourceLayoutName: layout.name, sourceLayoutVersion: layout.version, sourceConfigurationHash: layout.configurationHash, configurationJson: copySnapshotConfiguration(layout.configurationJson) } });
-      const { seats, zones } = materializeEventLayoutInventory(layout, { organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: snapshot.id });
+      const ticketType = await tx.primaryTicketType.findFirst({
+        where: { organizerId: input.organizerId, eventId: input.eventId, status: "ACTIVE" },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, name: true, currency: true, basePriceMinor: true },
+      });
+      const priceTier = ticketType ? await tx.primaryEventPriceTier.create({ data: {
+        organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: snapshot.id, ticketTypeId: ticketType.id,
+        code: "DEFAULT", name: ticketType.name, currency: ticketType.currency, faceValueMinor: ticketType.basePriceMinor,
+      } }) : null;
+      const { seats, zones } = materializeEventLayoutInventory(layout, { organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: snapshot.id, priceTierId: priceTier?.id });
       if (seats.length) await tx.primaryEventSeatInventory.createMany({ data: seats });
       if (zones.length) await tx.primaryEventGaZoneInventory.createMany({ data: zones });
       await recordPrimaryAuditAndOutbox(this.capability, tx, { organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, actorType: "USER", action: "EVENT_LAYOUT_BOUND", targetType: "PrimaryEventLayoutSnapshot", targetId: snapshot.id, after: { venueLayoutId: layout.id, sourceLayoutVersion: layout.version, seatCount: seats.length, gaZoneCount: zones.length }, requestId: input.requestId, topic: "primary.event-layout.bound", payload: { organizerId: input.organizerId, eventId: input.eventId, snapshotId: snapshot.id }, idempotencyKey: `${input.requestId}:event-layout-bound` });
-      return { snapshot, replayed: false, seatCount: seats.length, gaZoneCount: zones.length };
+      return { snapshot, replayed: false, seatCount: seats.length, gaZoneCount: zones.length, priceTierId: priceTier?.id ?? null };
     }, { isolationLevel: "Serializable" });
   }
 }
