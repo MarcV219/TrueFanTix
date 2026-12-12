@@ -7,6 +7,46 @@ import { recordPrimaryAuditAndOutbox } from "./audit-outbox";
 type Tx = Prisma.TransactionClient;
 type Db = { $transaction<T>(fn: (tx: Tx) => Promise<T>, options?: { isolationLevel?: Prisma.TransactionIsolationLevel }): Promise<T> };
 type Actor = { id: string; role: UserRole };
+type SourceSeatStatus = "ACTIVE" | "BLOCKED" | "PRODUCTION_KILLED";
+type SourceSeat = { id: string; code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean; status: SourceSeatStatus; blockedReason: string | null; killedAt: Date | null };
+type SourceGaZone = { id: string; code: string; capacity: number; status: SourceSeatStatus; blockedReason: string | null; killedAt: Date | null };
+type SourceLayout = { sections: Array<{ code: string; rows: Array<{ code: string; seats: SourceSeat[] }>; gaZones: SourceGaZone[] }> };
+type InventoryScope = { organizerId: string; eventId: string; layoutSnapshotId: string };
+
+/**
+ * Pure inventory projection used after a published layout has been snapshotted.
+ * Keeping this mapping independent of Prisma makes its safety-critical state and
+ * accessibility copying deterministic and directly unit-testable.
+ */
+export function materializeEventLayoutInventory(layout: SourceLayout, scope: InventoryScope) {
+  const seats = layout.sections.flatMap((section) => section.rows.flatMap((row) => row.seats.map((seat) => ({
+    ...scope,
+    venueSeatId: seat.id,
+    sectionCode: section.code,
+    rowCode: row.code,
+    seatCode: seat.code,
+    label: seat.label,
+    accessibility: seat.accessibility,
+    companionAllowed: seat.companionAllowed,
+    isAisle: seat.isAisle,
+    obstructedView: seat.obstructedView,
+    status: seat.status === "ACTIVE" ? "AVAILABLE" as const : seat.status,
+    blockedReason: seat.blockedReason,
+    killedAt: seat.killedAt,
+  }))));
+  const zones = layout.sections.flatMap((section) => section.gaZones.map((zone) => ({
+    ...scope,
+    venueGaZoneId: zone.id,
+    sectionCode: section.code,
+    zoneCode: zone.code,
+    capacity: zone.capacity,
+    status: zone.status === "ACTIVE" ? "AVAILABLE" as const : zone.status,
+    blockedReason: zone.blockedReason,
+    killedAt: zone.killedAt,
+  })));
+
+  return { seats, zones };
+}
 
 export class PrimaryEventLayoutService {
   constructor(private readonly db: Db, private readonly capability: PrimaryPreflightCapability) {}
@@ -25,8 +65,7 @@ export class PrimaryEventLayoutService {
       const layout = await tx.primaryVenueLayout.findFirst({ where: { id: input.venueLayoutId, organizerId: input.organizerId, status: "PUBLISHED" }, include: { sections: { include: { rows: { include: { seats: true }, orderBy: { sortOrder: "asc" } }, gaZones: true }, orderBy: { sortOrder: "asc" } } } });
       if (!layout) throw new PrimaryAccessError("NOT_FOUND", 404);
       const snapshot = await tx.primaryEventLayoutSnapshot.create({ data: { organizerId: input.organizerId, eventId: input.eventId, venueLayoutId: layout.id, sourceLayoutName: layout.name, sourceLayoutVersion: layout.version, sourceConfigurationHash: layout.configurationHash, configurationJson: layout.configurationJson === null ? Prisma.JsonNull : layout.configurationJson as Prisma.InputJsonValue } });
-      const seats = layout.sections.flatMap((section) => section.rows.flatMap((row) => row.seats.map((seat) => ({ organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: snapshot.id, venueSeatId: seat.id, sectionCode: section.code, rowCode: row.code, seatCode: seat.code, label: seat.label, accessibility: seat.accessibility, companionAllowed: seat.companionAllowed, isAisle: seat.isAisle, obstructedView: seat.obstructedView, status: seat.status === "ACTIVE" ? "AVAILABLE" as const : seat.status, blockedReason: seat.blockedReason, killedAt: seat.killedAt }))));
-      const zones = layout.sections.flatMap((section) => section.gaZones.map((zone) => ({ organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: snapshot.id, venueGaZoneId: zone.id, sectionCode: section.code, zoneCode: zone.code, capacity: zone.capacity, status: zone.status === "ACTIVE" ? "AVAILABLE" as const : zone.status, blockedReason: zone.blockedReason, killedAt: zone.killedAt })));
+      const { seats, zones } = materializeEventLayoutInventory(layout, { organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: snapshot.id });
       if (seats.length) await tx.primaryEventSeatInventory.createMany({ data: seats });
       if (zones.length) await tx.primaryEventGaZoneInventory.createMany({ data: zones });
       await recordPrimaryAuditAndOutbox(this.capability, tx, { organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, actorType: "USER", action: "EVENT_LAYOUT_BOUND", targetType: "PrimaryEventLayoutSnapshot", targetId: snapshot.id, after: { venueLayoutId: layout.id, sourceLayoutVersion: layout.version, seatCount: seats.length, gaZoneCount: zones.length }, requestId: input.requestId, topic: "primary.event-layout.bound", payload: { organizerId: input.organizerId, eventId: input.eventId, snapshotId: snapshot.id }, idempotencyKey: `${input.requestId}:event-layout-bound` });
