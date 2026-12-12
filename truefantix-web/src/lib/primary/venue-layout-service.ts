@@ -24,12 +24,13 @@ const label = (value: string | undefined, fallback: string, field: string) => {
   return normalized;
 };
 const canonical = (value: unknown): string => Array.isArray(value) ? `[${value.map(canonical).join(",")}]` : value && typeof value === "object" ? `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(",")}}` : JSON.stringify(value);
+const orderByCode = <T extends { code: string }>(items: T[]) => [...items].sort((left, right) => left.code.localeCompare(right.code, "en", { numeric: true, sensitivity: "base" }));
 
 export function normalizeVenueLayoutImport(input: VenueLayoutImport): NormalizedVenueLayout {
   const name = label(input.name, "", "LAYOUT_NAME");
   if (!Array.isArray(input.sections) || input.sections.length < 1 || input.sections.length > 24) throw new PrimaryDomainError("INVALID_LAYOUT_SECTIONS");
   const sectionCodes = new Set<string>();
-  const sections = input.sections.map((section) => {
+  const sections = orderByCode(input.sections.map((section) => {
     const sectionCode = code(section.code, "SECTION_CODE");
     if (sectionCodes.has(sectionCode)) throw new PrimaryDomainError("DUPLICATE_SECTION_CODE"); sectionCodes.add(sectionCode);
     if (section.kind === "GENERAL_ADMISSION") {
@@ -41,13 +42,13 @@ export function normalizeVenueLayoutImport(input: VenueLayoutImport): Normalized
     if (section.kind !== "RESERVED_SEATING" || !section.rows?.length || section.gaZone) throw new PrimaryDomainError("INVALID_RESERVED_SECTION");
     if (section.rows.length > 100) throw new PrimaryDomainError("TOO_MANY_ROWS");
     const rowCodes = new Set<string>();
-    return { code: sectionCode, name: label(section.name, sectionCode, "SECTION_NAME"), kind: section.kind, rows: section.rows.map((row) => {
+    return { code: sectionCode, name: label(section.name, sectionCode, "SECTION_NAME"), kind: section.kind, rows: orderByCode(section.rows.map((row) => {
       const rowCode = code(row.code, "ROW_CODE"); if (rowCodes.has(rowCode)) throw new PrimaryDomainError("DUPLICATE_ROW_CODE"); rowCodes.add(rowCode);
       if (!Array.isArray(row.seats) || row.seats.length < 1 || row.seats.length > 200) throw new PrimaryDomainError("INVALID_ROW_SEATS");
       const seatCodes = new Set<string>();
-      return { code: rowCode, label: label(row.label, rowCode, "ROW_LABEL"), seats: row.seats.map((seat) => { const seatCode = code(seat.code, "SEAT_CODE"); if (seatCodes.has(seatCode)) throw new PrimaryDomainError("DUPLICATE_SEAT_CODE"); seatCodes.add(seatCode); return { code: `${rowCode}-${seatCode}`, label: label(seat.label, `${rowCode}${seatCode}`, "SEAT_LABEL"), accessibility: !!seat.accessibility, companionAllowed: !!seat.companionAllowed, isAisle: !!seat.isAisle, obstructedView: !!seat.obstructedView }; }) };
-    }) } as Section;
-  });
+      return { code: rowCode, label: label(row.label, rowCode, "ROW_LABEL"), seats: orderByCode(row.seats.map((seat) => { const seatCode = code(seat.code, "SEAT_CODE"); if (seatCodes.has(seatCode)) throw new PrimaryDomainError("DUPLICATE_SEAT_CODE"); seatCodes.add(seatCode); return { code: `${rowCode}-${seatCode}`, label: label(seat.label, `${rowCode}${seatCode}`, "SEAT_LABEL"), accessibility: !!seat.accessibility, companionAllowed: !!seat.companionAllowed, isAisle: !!seat.isAisle, obstructedView: !!seat.obstructedView }; })) };
+    })) } as Section;
+  }));
   const configurationHash = createHash("sha256").update(canonical({ name, sections })).digest("hex");
   return { name, sections, configurationHash };
 }

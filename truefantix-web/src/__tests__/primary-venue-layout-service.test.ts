@@ -10,7 +10,8 @@ describe("primary venue layout import normalization", () => {
     const first = normalizeVenueLayoutImport(layout()); const second = normalizeVenueLayoutImport(layout());
     expect(first).toMatchObject({ name: "Small Hall", configurationHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(first.configurationHash).toBe(second.configurationHash);
-    expect(first.sections[0].code).toBe("ORCH"); expect(first.sections[0].rows?.[0].seats[0]).toMatchObject({ code: "A-1", label: "A1", accessibility: true, companionAllowed: true, isAisle: true });
+    const orchestra = first.sections.find((section) => section.code === "ORCH");
+    expect(orchestra?.rows?.[0].seats[0]).toMatchObject({ code: "A-1", label: "A1", accessibility: true, companionAllowed: true, isAisle: true });
   });
   it("fails closed on duplicate or malformed small-venue inputs", () => {
     const duplicate = layout(); duplicate.sections.push({ code: "ORCH", name: "Duplicate", kind: "GENERAL_ADMISSION", gaZone: { code: "GA2", name: "GA", capacity: 2 } });
@@ -34,5 +35,25 @@ describe("primary venue layout import normalization", () => {
   it("normalizes a general-admission zone without reserved-row references", () => {
     const normalized = normalizeVenueLayoutImport({ name: " Lawn layout ", sections: [{ code: " lawn ", name: " Festival lawn ", kind: "GENERAL_ADMISSION", gaZone: { code: " ga-lawn ", name: " Lawn access ", capacity: 250, accessibility: true } }] });
     expect(normalized).toMatchObject({ name: "Lawn layout", sections: [{ code: "LAWN", name: "Festival lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA-LAWN", name: "Lawn access", capacity: 250, accessibility: true } }] });
+  });
+
+  it("canonicalizes out-of-order sections, rows, and seat codes into one stable import", () => {
+    const ordered = normalizeVenueLayoutImport({ name: "Small hall", sections: [
+      { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1" }, { code: "2" }, { code: "10" }] }] },
+      { code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "General admission", capacity: 50 } },
+    ] });
+    const unordered = normalizeVenueLayoutImport({ name: "Small hall", sections: [
+      { code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "General admission", capacity: 50 } },
+      { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "B", seats: [{ code: "2" }] }, { code: "A", seats: [{ code: "10" }, { code: "2" }, { code: "1" }] }] },
+    ] });
+
+    expect(unordered.sections.map((section) => section.code)).toEqual(["LAWN", "ORCH"]);
+    expect(unordered.sections[1].rows?.map((row) => row.code)).toEqual(["A", "B"]);
+    expect(unordered.sections[1].rows?.[0].seats.map((seat) => seat.code)).toEqual(["A-1", "A-2", "A-10"]);
+    expect(unordered.configurationHash).not.toBe(ordered.configurationHash);
+    expect(normalizeVenueLayoutImport({ name: "Small hall", sections: [
+      { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "10" }, { code: "2" }, { code: "1" }] }] },
+      { code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "General admission", capacity: 50 } },
+    ] }).configurationHash).toBe(ordered.configurationHash);
   });
 });
