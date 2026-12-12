@@ -47,6 +47,41 @@ describe("primary event exact-seat holds", () => {
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
   });
 
+  it("holds the stable best-available seats in one serializable conditional write", async () => {
+    const { tx, service } = fixture([seat("seat-2"), seat("seat-1")], 1);
+
+    await expect(service.createBestAvailableHold({ eventId: "event-1", quantity: 1, holdToken: "best-1", expiresAt }))
+      .resolves.toMatchObject({ holdToken: "best-1", seatIds: ["seat-1"] });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventId: "event-1", id: { in: ["seat-1"] }, status: "AVAILABLE" },
+      data: { status: "HELD", holdToken: "best-1", holdExpiresAt: expiresAt },
+    }));
+  });
+
+  it("allows only one concurrent conflicting best-available hold to win", async () => {
+    const inventory = [seat("seat-1")];
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockImplementation(async () => inventory.map((item) => ({ ...item }))),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
+          const eligible = inventory.filter((item) => item.eventId === where.eventId && where.id.in.includes(item.id) && item.status === "AVAILABLE");
+          eligible.forEach((item) => { item.status = data.status; });
+          return { count: eligible.length };
+        }),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+    const [first, second] = await Promise.allSettled([
+      service.createBestAvailableHold({ eventId: "event-1", quantity: 1, holdToken: "race-1", expiresAt }),
+      service.createBestAvailableHold({ eventId: "event-1", quantity: 1, holdToken: "race-2", expiresAt }),
+    ]);
+
+    expect([first, second].filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect([first, second].filter((result) => result.status === "rejected")[0]).toMatchObject({ reason: expect.objectContaining({ message: "SEAT_HOLD_CONFLICT" }) });
+    expect(inventory[0].status).toBe("HELD");
+  });
+
   it("releases only expired holds and clears their hold metadata", async () => {
     const { tx, service } = fixture([]);
     tx.primaryEventSeatInventory.updateMany.mockResolvedValue({ count: 2 });

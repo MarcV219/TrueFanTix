@@ -1,5 +1,5 @@
 import { PrimaryDomainError } from "./organizer-service";
-import { buildSeatHoldPlan, selectExactSeats, type ReservableEventSeat } from "./seat-selection-service";
+import { buildSeatHoldPlan, selectBestAvailableSeats, selectExactSeats, type ReservableEventSeat } from "./seat-selection-service";
 
 type SeatHoldTx = {
   primaryEventSeatInventory: {
@@ -37,6 +37,27 @@ export class PrimaryEventSeatHoldService {
         select: { id: true, eventId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true },
       });
       const selected = selectExactSeats(inventory, input.eventId, input.seatIds);
+      const plan = buildSeatHoldPlan(input.eventId, selected);
+      const changed = await tx.primaryEventSeatInventory.updateMany({
+        where: { eventId: input.eventId, id: { in: plan.expectedAvailableIds }, status: "AVAILABLE" },
+        data: { status: "HELD", holdToken: token, holdExpiresAt: input.expiresAt },
+      });
+      if (changed.count !== plan.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_CONFLICT");
+      return { holdToken: token, eventId: input.eventId, seatIds: plan.seatIds, expiresAt: input.expiresAt };
+    }, { isolationLevel: "Serializable" });
+  }
+
+  createBestAvailableHold(input: { eventId: string; quantity: number; holdToken: string; expiresAt: Date }) {
+    const token = holdToken(input.holdToken);
+    const now = this.clock();
+    if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
+
+    return this.db.$transaction(async (tx) => {
+      const inventory = await tx.primaryEventSeatInventory.findMany({
+        where: { eventId: input.eventId, status: "AVAILABLE" },
+        select: { id: true, eventId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true },
+      });
+      const selected = selectBestAvailableSeats(inventory, input.eventId, input.quantity);
       const plan = buildSeatHoldPlan(input.eventId, selected);
       const changed = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, id: { in: plan.expectedAvailableIds }, status: "AVAILABLE" },
