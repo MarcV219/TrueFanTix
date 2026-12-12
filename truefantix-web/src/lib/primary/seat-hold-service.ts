@@ -1,0 +1,60 @@
+import { PrimaryDomainError } from "./organizer-service";
+import { buildSeatHoldPlan, selectExactSeats, type ReservableEventSeat } from "./seat-selection-service";
+
+type SeatHoldTx = {
+  primaryEventSeatInventory: {
+    findMany(args: object): Promise<ReservableEventSeat[]>;
+    updateMany(args: object): Promise<{ count: number }>;
+  };
+};
+
+type SeatHoldDb = {
+  $transaction<T>(fn: (tx: SeatHoldTx) => Promise<T>, options: { isolationLevel: "Serializable" }): Promise<T>;
+};
+
+const holdToken = (value: string) => {
+  const normalized = value.trim();
+  if (!normalized) throw new PrimaryDomainError("SEAT_HOLD_TOKEN_REQUIRED");
+  return normalized;
+};
+
+/**
+ * Uses one serializable transaction and a conditional AVAILABLE update. A
+ * partial update raises, so the transaction rolls back rather than creating a
+ * split hold when a concurrent request has taken one of the seats.
+ */
+export class PrimaryEventSeatHoldService {
+  constructor(private readonly db: SeatHoldDb, private readonly clock: () => Date = () => new Date()) {}
+
+  createExactHold(input: { eventId: string; seatIds: string[]; holdToken: string; expiresAt: Date }) {
+    const token = holdToken(input.holdToken);
+    const now = this.clock();
+    if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
+
+    return this.db.$transaction(async (tx) => {
+      const inventory = await tx.primaryEventSeatInventory.findMany({
+        where: { eventId: input.eventId, id: { in: input.seatIds } },
+        select: { id: true, eventId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true },
+      });
+      const selected = selectExactSeats(inventory, input.eventId, input.seatIds);
+      const plan = buildSeatHoldPlan(input.eventId, selected);
+      const changed = await tx.primaryEventSeatInventory.updateMany({
+        where: { eventId: input.eventId, id: { in: plan.expectedAvailableIds }, status: "AVAILABLE" },
+        data: { status: "HELD", holdToken: token, holdExpiresAt: input.expiresAt },
+      });
+      if (changed.count !== plan.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_CONFLICT");
+      return { holdToken: token, eventId: input.eventId, seatIds: plan.seatIds, expiresAt: input.expiresAt };
+    }, { isolationLevel: "Serializable" });
+  }
+
+  releaseExpired(input: { eventId: string; now?: Date }) {
+    const now = input.now ?? this.clock();
+    return this.db.$transaction(async (tx) => {
+      const released = await tx.primaryEventSeatInventory.updateMany({
+        where: { eventId: input.eventId, status: "HELD", holdExpiresAt: { lte: now } },
+        data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+      });
+      return { releasedCount: released.count };
+    }, { isolationLevel: "Serializable" });
+  }
+}

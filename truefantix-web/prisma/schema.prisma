@@ -854,6 +854,8 @@ model PrimaryEventSeatInventory {
   isAisle          Boolean                @default(false)
   obstructedView   Boolean                @default(false)
   status           PrimaryEventSeatStatus @default(AVAILABLE)
+  holdToken        String?
+  holdExpiresAt    DateTime?
   blockedReason    String?
   killedAt         DateTime?
   createdAt        DateTime               @default(now())
@@ -868,6 +870,8 @@ model PrimaryEventSeatInventory {
   @@unique([eventId, venueSeatId])
   @@unique([eventId, sectionCode, rowCode, seatCode])
   @@index([organizerId, eventId, status])
+  @@index([eventId, status, holdExpiresAt])
+  @@index([holdToken])
   @@index([priceTierId, status])
 }
 
