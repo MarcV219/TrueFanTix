@@ -92,6 +92,16 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
     });
   }
 
+  function adjustRowSeatCount(rowIndex: number, delta: number) {
+    setRows((current) => {
+      const next = current.map((count, index) => index === rowIndex ? Math.min(100, Math.max(1, count + delta)) : count);
+      const selectedRow = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
+      const selectedNumber = Number(selectedSeat.slice(1));
+      if (selectedRow === rowIndex && selectedNumber > next[rowIndex]) setSelectedSeat(`${rowCode(rowIndex)}${next[rowIndex]}`);
+      return next;
+    });
+  }
+
   async function loadLayouts() {
     const response = await fetch("/api/staging/primary/layouts", { cache: "no-store" });
     const body = await response.json();
@@ -144,6 +154,11 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
         <div className="mt-3 space-y-2">
           {rows.map((seatCount, index) => <div className="flex items-center gap-2" key={rowCode(index)}>
             <span className="w-12 text-xs font-bold">Row {rowCode(index)}</span>
+            <div className="flex items-center gap-1" aria-label={`Row ${rowCode(index)} seat count controls`}>
+              <button type="button" className="h-6 w-6 rounded border border-slate-300 bg-white text-xs font-bold disabled:opacity-50" aria-label={`Remove seat from row ${rowCode(index)}`} disabled={busy || seatCount <= 1} onClick={() => adjustRowSeatCount(index, -1)}>−</button>
+              <span className="w-5 text-center text-xs" aria-label={`Row ${rowCode(index)} seat count`}>{seatCount}</span>
+              <button type="button" className="h-6 w-6 rounded border border-slate-300 bg-white text-xs font-bold disabled:opacity-50" aria-label={`Add seat to row ${rowCode(index)}`} disabled={busy || seatCount >= 100} onClick={() => adjustRowSeatCount(index, 1)}>+</button>
+            </div>
             <div className="flex flex-wrap gap-1" aria-label={`Row ${rowCode(index)} seats`}>
               {Array.from({ length: seatCount }, (_, seatIndex) => {
                 const seatKey = `${rowCode(index)}${seatIndex + 1}`;

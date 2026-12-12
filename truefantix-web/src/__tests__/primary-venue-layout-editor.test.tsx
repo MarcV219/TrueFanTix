@@ -33,6 +33,21 @@ describe("venue layout editor", () => {
     expect(submitted.find((row: { code: string }) => row.code === "C")?.seats).toHaveLength(8);
   });
 
+  it("edits a row seat count and persists the revised chart in the draft payload", async () => {
+    const onCreate = jest.fn().mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={onCreate} />);
+
+    await user.click(screen.getByRole("button", { name: "Add seat to row A" }));
+    expect(screen.getByLabelText("Row A seat count")).toHaveTextContent("9");
+    expect(screen.getByLabelText("Row A seats")).toHaveTextContent("9");
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Create layout draft" }));
+
+    expect(onCreate.mock.calls[0][0].layout.sections[0].rows[0].seats).toHaveLength(9);
+    expect(onCreate.mock.calls[0][0].layout.sections[0].rows[0].seats.at(-1)).toMatchObject({ code: "9", label: "A9" });
+  });
+
   it("persists edited seat flags and prevents companion seating without accessibility", async () => {
     const onCreate = jest.fn().mockResolvedValue(true);
     const user = userEvent.setup();
