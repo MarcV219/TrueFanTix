@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
+import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 
 const databaseUrl = process.env.PRIMARY_INTEGRATION_DATABASE_URL;
 
@@ -24,6 +25,7 @@ if (!databaseUrl) {
       DATABASE_URL: databaseUrl,
     } as NodeJS.ProcessEnv);
     const service = new PrimaryEventLayoutService(db, capability);
+    const venueService = new PrimaryVenueLayoutService(db, capability);
     const runId = `${process.pid}-${Date.now()}`;
     let sequence = 0;
 
@@ -142,6 +144,29 @@ if (!databaseUrl) {
         eventId: approved.event.id, venueLayoutId: approvedLayout.id, requestId: `approved-${runId}` })).rejects.toMatchObject({ code: "INVALID_EVENT_STATE" });
       expect(await db.primaryEventLayoutSnapshot.count({ where: { eventId: { in: [owner.event.id, approved.event.id] } } })).toBe(0);
       expect(await db.primaryAuditEvent.count({ where: { eventId: { in: [owner.event.id, approved.event.id] }, action: "EVENT_LAYOUT_BOUND" } })).toBe(0);
+    });
+
+    it("publishes an imported draft idempotently before binding it to an event", async () => {
+      const scope = await seedScope("workflow");
+      const actor = { id: scope.user.id, role: scope.user.role };
+      const draft = await venueService.createDraft({ actor, organizerId: scope.organizer.id, requestId: `workflow-import-${runId}`, layout: {
+        name: `Workflow ${runId}`,
+        sections: [
+          { code: "BALC", name: "Balcony", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1", isAisle: true }, { code: "2", accessibility: true }] }] },
+          { code: "FLOOR", name: "Floor", kind: "GENERAL_ADMISSION", gaZone: { code: "FLOOR", name: "Floor GA", capacity: 50, accessibility: true } },
+        ],
+      } });
+      expect(draft.status).toBe("DRAFT");
+
+      const published = await venueService.publishDraft({ actor, organizerId: scope.organizer.id, layoutId: draft.id, requestId: `workflow-publish-${runId}` });
+      const replay = await venueService.publishDraft({ actor, organizerId: scope.organizer.id, layoutId: draft.id, requestId: `workflow-publish-replay-${runId}` });
+      expect(published).toMatchObject({ replayed: false, layout: { status: "PUBLISHED", publishedAt: expect.any(Date) } });
+      expect(replay).toMatchObject({ replayed: true, layout: { id: draft.id } });
+      expect(await db.primaryAuditEvent.count({ where: { targetId: draft.id, action: "VENUE_LAYOUT_PUBLISHED" } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.venue-layout.published" } })).toBe(1);
+
+      const bound = await service.bindAndMaterialize({ actor, organizerId: scope.organizer.id, eventId: scope.event.id, venueLayoutId: draft.id, requestId: `workflow-bind-${runId}` });
+      expect(bound).toMatchObject({ replayed: false, seatCount: 2, gaZoneCount: 1 });
     });
   });
 }

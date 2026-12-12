@@ -76,4 +76,22 @@ export class PrimaryVenueLayoutService {
       return created;
     }, { isolationLevel: "Serializable" });
   }
+
+  publishDraft(input: { actor: Actor; organizerId: string; layoutId: string; requestId: string }) {
+    return this.db.$transaction(async (tx) => {
+      await authorizePrimaryOrganizer({ store: tx, actor: input.actor, organizerId: input.organizerId, allowedRoles: ["OWNER", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
+      await tx.$queryRaw`SELECT id FROM "PrimaryVenueLayout" WHERE id=${input.layoutId} AND "organizerId"=${input.organizerId} FOR UPDATE`;
+      const layout = await tx.primaryVenueLayout.findFirst({ where: { id: input.layoutId, organizerId: input.organizerId }, include: { sections: { include: { rows: { include: { seats: true } }, gaZones: true } } } });
+      if (!layout) throw new PrimaryAccessError("NOT_FOUND", 404);
+      if (layout.status === "PUBLISHED") return { layout, replayed: true };
+      if (layout.status !== "DRAFT") throw new PrimaryDomainError("INVALID_LAYOUT_STATE");
+      const valid = layout.sections.length > 0 && layout.sections.every((section) => section.kind === "RESERVED_SEATING"
+        ? section.rows.length > 0 && section.rows.every((row) => row.seats.length > 0) && section.gaZones.length === 0
+        : section.kind === "GENERAL_ADMISSION" && section.rows.length === 0 && section.gaZones.length === 1 && section.gaZones[0].capacity > 0);
+      if (!valid) throw new PrimaryDomainError("INVALID_LAYOUT_CONFIGURATION");
+      const published = await tx.primaryVenueLayout.update({ where: { id: layout.id }, data: { status: "PUBLISHED", publishedAt: new Date() }, include: { sections: { include: { rows: { include: { seats: true } }, gaZones: true } } } });
+      await recordPrimaryAuditAndOutbox(this.capability, tx, { organizerId: input.organizerId, actorUserId: input.actor.id, actorType: "USER", action: "VENUE_LAYOUT_PUBLISHED", targetType: "PrimaryVenueLayout", targetId: published.id, after: { status: published.status, version: published.version, configurationHash: published.configurationHash }, requestId: input.requestId, topic: "primary.venue-layout.published", payload: { organizerId: input.organizerId, layoutId: published.id, version: published.version }, idempotencyKey: `${input.requestId}:venue-layout-published` });
+      return { layout: published, replayed: false };
+    }, { isolationLevel: "Serializable" });
+  }
 }
