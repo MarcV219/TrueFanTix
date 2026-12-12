@@ -871,6 +871,7 @@ model PrimaryEventSeatInventory {
   venueSeat PrimaryVenueSeat           @relation(fields: [venueSeatId, organizerId], references: [id, organizerId], onDelete: Restrict)
   priceTier PrimaryEventPriceTier?     @relation(fields: [priceTierId, organizerId, eventId, layoutSnapshotId], references: [id, organizerId, eventId, layoutSnapshotId], onDelete: Restrict)
   lifecycleLink PrimaryEventSeatLifecycleLink?
+  assignment PrimaryEventSeatAssignment?
 
   @@unique([id, organizerId, eventId, layoutSnapshotId])
   @@unique([eventId, venueSeatId])
@@ -1491,6 +1492,40 @@ model PrimaryEventSeatLifecycleLink {
   @@unique([admissionTicketId, refundId])
   @@index([organizerId, eventId, orderLineId])
   @@index([refundId])
+}
+
+model PrimaryEventSeatAssignment {
+  eventSeatId       String   @id
+  organizerId       String
+  eventId           String
+  layoutSnapshotId  String
+  currentHolderUserId String
+  activeTicketId    String   @unique
+  lockedAt          DateTime?
+  lockReason        String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  eventSeat PrimaryEventSeatInventory @relation(fields: [eventSeatId, organizerId, eventId, layoutSnapshotId], references: [id, organizerId, eventId, layoutSnapshotId], onDelete: Restrict)
+  history PrimaryEventSeatTransferHistory[]
+
+  @@index([organizerId, eventId, currentHolderUserId])
+  @@unique([eventSeatId, organizerId, eventId, layoutSnapshotId])
+}
+
+model PrimaryEventSeatTransferHistory {
+  id           String   @id @default(cuid())
+  eventSeatId  String
+  fromUserId   String
+  toUserId     String
+  priorTicketId String
+  newTicketId  String
+  requestKey   String   @unique
+  transferredAt DateTime @default(now())
+
+  assignment PrimaryEventSeatAssignment @relation(fields: [eventSeatId], references: [eventSeatId], onDelete: Restrict)
+
+  @@index([eventSeatId, transferredAt])
 }
 
 model PrimaryCheckedInRefundApproval {
