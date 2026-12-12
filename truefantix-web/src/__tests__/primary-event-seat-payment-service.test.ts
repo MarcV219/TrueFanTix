@@ -4,10 +4,10 @@ import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
 import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
 
 const now = new Date("2026-12-12T12:00:00.000Z");
-const input = { actorUserId: "user-1", organizerId: "org-1", eventId: "event-1", orderId: "order-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1", requestId: "request-1" };
+const input = { actorUserId: "user-1", organizerId: "org-1", eventId: "event-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1", requestId: "request-1" };
 
 function fixture(changedCount = 2) {
-  const tx = { primaryEventSeatInventory: { updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
+  const tx = { primaryOrder: { findFirst: jest.fn().mockResolvedValue({ id: "order-1" }) }, primaryPaymentAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "payment-1" }) }, primaryEventSeatInventory: { updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
   const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>, _options: unknown) => callback(tx)) };
   return { tx, db, service: new PrimaryEventSeatPaymentService(db as never, {} as never, () => now) };
 }
@@ -39,5 +39,13 @@ describe("primary event-seat payment finalization", () => {
 
     expect(() => service.finalizeHeldSeats({ ...input, seatIds: ["seat-1", "seat-1"] })).toThrow("DUPLICATE_SEAT_SELECTION");
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("fails closed before inventory mutation when the paid order or successful payment is outside the buyer scope", async () => {
+    const { tx, service } = fixture();
+    tx.primaryPaymentAttempt.findFirst.mockResolvedValue(null);
+    await expect(service.finalizeHeldSeats(input)).rejects.toThrow("SEAT_PAYMENT_NOT_PAYABLE");
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 });

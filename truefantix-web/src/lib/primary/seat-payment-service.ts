@@ -3,6 +3,8 @@ import type { PrimaryPreflightCapability } from "./config";
 import { PrimaryDomainError } from "./organizer-service";
 
 type SeatPaymentTx = {
+  primaryOrder: { findFirst(args: object): Promise<{ id: string } | null> };
+  primaryPaymentAttempt: { findFirst(args: object): Promise<{ id: string } | null> };
   primaryEventSeatInventory: { updateMany(args: object): Promise<{ count: number }> };
 };
 type SeatPaymentDb = {
@@ -28,13 +30,18 @@ function uniqueSeatIds(seatIds: string[]) {
 export class PrimaryEventSeatPaymentService {
   constructor(private readonly db: SeatPaymentDb, private readonly capability: PrimaryPreflightCapability, private readonly clock: () => Date = () => new Date()) {}
 
-  finalizeHeldSeats(input: { actorUserId: string; organizerId: string; eventId: string; orderId: string; seatIds: string[]; holdToken: string; requestId: string }) {
+  finalizeHeldSeats(input: { actorUserId: string; organizerId: string; eventId: string; orderId: string; paymentAttemptId: string; seatIds: string[]; holdToken: string; requestId: string }) {
     uniqueSeatIds(input.seatIds);
     const holdToken = required(input.holdToken, "SEAT_HOLD_TOKEN_REQUIRED");
     const orderId = required(input.orderId, "SEAT_ORDER_REQUIRED");
+    const paymentAttemptId = required(input.paymentAttemptId, "SEAT_PAYMENT_ATTEMPT_REQUIRED");
     const now = this.clock();
 
     return this.db.$transaction(async (tx) => {
+      const order = await tx.primaryOrder.findFirst({ where: { id: orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.actorUserId, status: "PAID" }, select: { id: true } });
+      if (!order) throw new PrimaryDomainError("SEAT_ORDER_NOT_PAYABLE");
+      const payment = await tx.primaryPaymentAttempt.findFirst({ where: { id: paymentAttemptId, orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.actorUserId, status: "SUCCEEDED" }, select: { id: true } });
+      if (!payment) throw new PrimaryDomainError("SEAT_PAYMENT_NOT_PAYABLE");
       const sold = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, id: { in: input.seatIds }, status: "HELD", holdToken, holdExpiresAt: { gt: now } },
         data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
@@ -51,7 +58,7 @@ export class PrimaryEventSeatPaymentService {
         after: { eventId: input.eventId, organizerId: input.organizerId, status: "SOLD", quantity: input.seatIds.length },
         requestId: input.requestId,
         topic: "primary.event-seat.sold",
-        payload: { organizerId: input.organizerId, eventId: input.eventId, orderId, seatIds: input.seatIds, holdToken },
+        payload: { organizerId: input.organizerId, eventId: input.eventId, orderId, paymentAttemptId, seatIds: input.seatIds, holdToken },
         idempotencyKey: `${input.requestId}:event-seats-sold`,
       });
       return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: sold.count };
