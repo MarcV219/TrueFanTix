@@ -26,12 +26,20 @@ const holdToken = (value: string) => {
 export class PrimaryEventSeatHoldService {
   constructor(private readonly db: SeatHoldDb, private readonly clock: () => Date = () => new Date()) {}
 
+  private reclaimExpiredInTransaction(tx: SeatHoldTx, eventId: string, now: Date) {
+    return tx.primaryEventSeatInventory.updateMany({
+      where: { eventId, status: "HELD", holdExpiresAt: { lte: now } },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+    });
+  }
+
   createExactHold(input: { eventId: string; seatIds: string[]; holdToken: string; expiresAt: Date }) {
     const token = holdToken(input.holdToken);
     const now = this.clock();
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
     return this.db.$transaction(async (tx) => {
+      await this.reclaimExpiredInTransaction(tx, input.eventId, now);
       const inventory = await tx.primaryEventSeatInventory.findMany({
         where: { eventId: input.eventId, id: { in: input.seatIds } },
         select: { id: true, eventId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true },
@@ -53,6 +61,7 @@ export class PrimaryEventSeatHoldService {
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
     return this.db.$transaction(async (tx) => {
+      await this.reclaimExpiredInTransaction(tx, input.eventId, now);
       const inventory = await tx.primaryEventSeatInventory.findMany({
         where: { eventId: input.eventId, status: "AVAILABLE" },
         select: { id: true, eventId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true },
@@ -71,10 +80,7 @@ export class PrimaryEventSeatHoldService {
   releaseExpired(input: { eventId: string; now?: Date }) {
     const now = input.now ?? this.clock();
     return this.db.$transaction(async (tx) => {
-      const released = await tx.primaryEventSeatInventory.updateMany({
-        where: { eventId: input.eventId, status: "HELD", holdExpiresAt: { lte: now } },
-        data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
-      });
+      const released = await this.reclaimExpiredInTransaction(tx, input.eventId, now);
       return { releasedCount: released.count };
     }, { isolationLevel: "Serializable" });
   }

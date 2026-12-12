@@ -25,7 +25,7 @@ describe("primary event exact-seat holds", () => {
       .resolves.toEqual({ holdToken: "hold-1", eventId: "event-1", seatIds: ["seat-1", "seat-2"], expiresAt });
 
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
-    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith({
       where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "AVAILABLE" },
       data: { status: "HELD", holdToken: "hold-1", holdExpiresAt: expiresAt },
     });
@@ -36,7 +36,11 @@ describe("primary event exact-seat holds", () => {
 
     await expect(service.createExactHold({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1", expiresAt }))
       .rejects.toThrow("EXACT_SEAT_UNAVAILABLE");
-    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+    });
   });
 
   it("rejects a partial conditional update so the enclosing transaction rolls back", async () => {
@@ -44,7 +48,7 @@ describe("primary event exact-seat holds", () => {
 
     await expect(service.createExactHold({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1", expiresAt }))
       .rejects.toThrow("SEAT_HOLD_CONFLICT");
-    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(2);
   });
 
   it("holds the stable best-available seats in one serializable conditional write", async () => {
@@ -52,7 +56,7 @@ describe("primary event exact-seat holds", () => {
 
     await expect(service.createBestAvailableHold({ eventId: "event-1", quantity: 1, holdToken: "best-1", expiresAt }))
       .resolves.toMatchObject({ holdToken: "best-1", seatIds: ["seat-1"] });
-    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { eventId: "event-1", id: { in: ["seat-1"] }, status: "AVAILABLE" },
       data: { status: "HELD", holdToken: "best-1", holdExpiresAt: expiresAt },
     }));
@@ -64,7 +68,9 @@ describe("primary event exact-seat holds", () => {
       primaryEventSeatInventory: {
         findMany: jest.fn().mockImplementation(async () => inventory.map((item) => ({ ...item }))),
         updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
-          const eligible = inventory.filter((item) => item.eventId === where.eventId && where.id.in.includes(item.id) && item.status === "AVAILABLE");
+          const eligible = inventory.filter((item) => item.eventId === where.eventId
+            && (!where.id || where.id.in.includes(item.id))
+            && item.status === where.status);
           eligible.forEach((item) => { item.status = data.status; });
           return { count: eligible.length };
         }),
@@ -91,5 +97,33 @@ describe("primary event exact-seat holds", () => {
       where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
       data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
     });
+  });
+
+  it("atomically reclaims an expired hold before assigning that exact seat", async () => {
+    const reclaimedSeat = { ...seat("seat-1", "HELD"), holdExpiresAt: new Date("2026-12-12T11:59:00.000Z") };
+    const inventory = [reclaimedSeat];
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockImplementation(async () => inventory.map(({ holdExpiresAt: _holdExpiresAt, ...item }) => ({ ...item }))),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
+          const eligible = inventory.filter((item) => item.eventId === where.eventId
+            && (where.status !== undefined ? item.status === where.status : true)
+            && (!where.id || where.id.in.includes(item.id))
+            && (!where.holdExpiresAt || (item.holdExpiresAt && item.holdExpiresAt <= where.holdExpiresAt.lte)));
+          eligible.forEach((item) => Object.assign(item, data));
+          return { count: eligible.length };
+        }),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    await expect(service.createExactHold({ eventId: "event-1", seatIds: ["seat-1"], holdToken: "reclaimed", expiresAt }))
+      .resolves.toMatchObject({ seatIds: ["seat-1"] });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+    });
+    expect(inventory[0]).toMatchObject({ status: "HELD", holdToken: "reclaimed", holdExpiresAt: expiresAt });
   });
 });
