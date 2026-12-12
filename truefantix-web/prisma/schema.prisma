@@ -869,6 +869,7 @@ model PrimaryEventSeatInventory {
   snapshot  PrimaryEventLayoutSnapshot @relation(fields: [layoutSnapshotId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)
   venueSeat PrimaryVenueSeat           @relation(fields: [venueSeatId, organizerId], references: [id, organizerId], onDelete: Restrict)
   priceTier PrimaryEventPriceTier?     @relation(fields: [priceTierId, organizerId, eventId, layoutSnapshotId], references: [id, organizerId, eventId, layoutSnapshotId], onDelete: Restrict)
+  lifecycleLink PrimaryEventSeatLifecycleLink?
 
   @@unique([id, organizerId, eventId, layoutSnapshotId])
   @@unique([eventId, venueSeatId])
@@ -1117,9 +1118,11 @@ model PrimaryAdmissionTicket {
   checkedInApprovals    PrimaryCheckedInRefundApproval[]
   cancellationClaims    PrimaryCancellationBatchTicket[]
   cancellationSnapshots PrimaryCancellationSnapshotTicket[]
+  seatLifecycleLink     PrimaryEventSeatLifecycleLink?
 
   @@unique([orderLineId, unitNumber])
   @@unique([id, eventId])
+  @@unique([id, orderLineId])
   @@index([organizerId, eventId, status])
   @@index([buyerUserId, createdAt])
 }
@@ -1439,8 +1442,36 @@ model PrimaryRefundTicketClaim {
   ticket PrimaryAdmissionTicket @relation(fields: [admissionTicketId], references: [id], onDelete: Restrict)
   refund PrimaryRefund          @relation(fields: [refundId], references: [id], onDelete: Restrict)
   item   PrimaryRefundItem      @relation(fields: [refundItemId], references: [id], onDelete: Restrict)
+  seatLifecycleLink PrimaryEventSeatLifecycleLink?
 
   @@unique([admissionTicketId, refundId])
+}
+
+// One reserved seat is bound to exactly one issued admission unit. The ticket
+// relation includes its order line, and the optional refund relation is routed
+// through the existing ticket claim so the database cannot attach a refund for
+// a different admission unit.
+model PrimaryEventSeatLifecycleLink {
+  id                String   @id @default(cuid())
+  organizerId       String
+  eventId           String
+  layoutSnapshotId  String
+  eventSeatId       String   @unique
+  orderLineId       String
+  admissionTicketId String   @unique
+  refundId          String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  eventSeat       PrimaryEventSeatInventory @relation(fields: [eventSeatId, organizerId, eventId, layoutSnapshotId], references: [id, organizerId, eventId, layoutSnapshotId], onDelete: Restrict)
+  admissionTicket PrimaryAdmissionTicket     @relation(fields: [admissionTicketId, orderLineId], references: [id, orderLineId], onDelete: Restrict)
+  refundClaim     PrimaryRefundTicketClaim?  @relation(fields: [admissionTicketId, refundId], references: [admissionTicketId, refundId], onDelete: Restrict)
+
+  @@unique([eventSeatId, organizerId, eventId, layoutSnapshotId])
+  @@unique([admissionTicketId, orderLineId])
+  @@unique([admissionTicketId, refundId])
+  @@index([organizerId, eventId, orderLineId])
+  @@index([refundId])
 }
 
 model PrimaryCheckedInRefundApproval {
