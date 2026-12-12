@@ -329,7 +329,7 @@ export default function PrimaryStagingConsole() {
             <button className={`${buttonClass} mt-4`} disabled={busy || !ticketEventId}>Create ticket type</button>
           </form>
 
-          <VenueLayoutEditor organizers={ownerOrganizers} busy={busy} onCreate={createVenueLayout} />
+          <VenueLayoutEditor organizers={ownerOrganizers} events={ownerOrganizers.flatMap((organizer) => organizer.events.map((event) => ({ id: event.id, title: event.title })))} busy={busy} onCreate={createVenueLayout} />
         </>
       )}
 

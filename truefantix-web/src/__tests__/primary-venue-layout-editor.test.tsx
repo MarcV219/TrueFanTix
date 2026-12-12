@@ -73,4 +73,25 @@ describe("venue layout editor", () => {
       gaZone: { code: "LAWN", name: "Festival lawn", capacity: 250, accessibility: false },
     });
   });
+
+  it("publishes a loaded layout and binds the published layout to an event", async () => {
+    document.cookie = "tft_csrf=layout-test-csrf";
+    const fetchMock = jest.spyOn(global, "fetch")
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ layouts: [{ id: "layout-1", organizerId: "org-1", name: "Hall", version: 1, status: "DRAFT" }] }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) } as Response);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} events={[{ id: "event-1", title: "Synthetic Event" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
+    await user.selectOptions(screen.getByLabelText("Layout draft"), "layout-1");
+    await user.click(screen.getByRole("button", { name: "Publish layout" }));
+    await user.selectOptions(screen.getByLabelText("Event to bind"), "event-1");
+    await user.click(screen.getByRole("button", { name: "Bind layout to event" }));
+
+    expect(fetchMock.mock.calls[1]).toEqual(["/api/staging/primary/layouts", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ action: "publish", organizerId: "org-1", layoutId: "layout-1" }) })]);
+    expect(fetchMock.mock.calls[2]).toEqual(["/api/staging/primary/layouts", expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ "x-csrf-token": "layout-test-csrf" }), body: JSON.stringify({ action: "bind", organizerId: "org-1", layoutId: "layout-1", eventId: "event-1" }) })]);
+    fetchMock.mockRestore();
+  });
 });

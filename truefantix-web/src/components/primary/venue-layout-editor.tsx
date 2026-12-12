@@ -6,6 +6,8 @@ type OrganizerOption = { id: string; displayName: string; status: string };
 type SeatFlags = { accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean };
 type ReservedSection = { code: string; name: string; kind: "RESERVED_SEATING"; rows: Array<{ code: string; label: string; seats: Array<{ code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean }> }> };
 type GeneralAdmissionSection = { code: string; name: string; kind: "GENERAL_ADMISSION"; gaZone: { code: string; name: string; capacity: number; accessibility: boolean } };
+type LayoutSummary = { id: string; organizerId: string; name: string; version: number; status: "DRAFT" | "PUBLISHED" };
+type EventOption = { id: string; title: string };
 type LayoutInput = {
   name: string;
   sections: Array<ReservedSection | GeneralAdmissionSection>;
@@ -13,6 +15,7 @@ type LayoutInput = {
 
 type Props = {
   organizers: OrganizerOption[];
+  events?: EventOption[];
   busy?: boolean;
   onCreate: (input: { organizerId: string; layout: LayoutInput }) => Promise<boolean>;
 };
@@ -34,7 +37,12 @@ function defaultSeatFlags(rowIndex: number, seatIndex: number, seatCount: number
   };
 }
 
-export default function VenueLayoutEditor({ organizers, busy = false, onCreate }: Props) {
+function csrfToken() {
+  const match = document.cookie.split("; ").find((entry) => entry.startsWith("tft_csrf="));
+  return match ? decodeURIComponent(match.slice("tft_csrf=".length)) : "";
+}
+
+export default function VenueLayoutEditor({ organizers, events = [], busy = false, onCreate }: Props) {
   const [organizerId, setOrganizerId] = useState("");
   const [name, setName] = useState("Synthetic Hall reserved floor");
   const [rows, setRows] = useState([8, 8]);
@@ -42,6 +50,10 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
   const [seatFlags, setSeatFlags] = useState<Record<string, SeatFlags>>({});
   const [includeGaZone, setIncludeGaZone] = useState(false);
   const [gaZone, setGaZone] = useState({ code: "GA", name: "General admission", capacity: 100, accessibility: true });
+  const [layouts, setLayouts] = useState<LayoutSummary[]>([]);
+  const [selectedLayoutId, setSelectedLayoutId] = useState("");
+  const [bindEventId, setBindEventId] = useState("");
+  const [layoutNotice, setLayoutNotice] = useState("");
   const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
   const selectedSeatIndex = Number(selectedSeat.slice(1)) - 1;
   const selectedFlags = seatFlags[selectedSeat] ?? defaultSeatFlags(selectedRowIndex, selectedSeatIndex, rows[selectedRowIndex] ?? 0);
@@ -78,6 +90,27 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
       if (!next.accessibility) next.companionAllowed = false;
       return { ...current, [selectedSeat]: next };
     });
+  }
+
+  async function loadLayouts() {
+    const response = await fetch("/api/staging/primary/layouts", { cache: "no-store" });
+    const body = await response.json();
+    if (!response.ok) return setLayoutNotice(body.error ?? "Unable to load layout drafts.");
+    const visible = (body.layouts as LayoutSummary[]).filter((item) => item.organizerId === organizerId);
+    setLayouts(visible);
+    setLayoutNotice(`${visible.length} layout(s) loaded.`);
+  }
+
+  async function updateLayout(action: "publish" | "bind") {
+    const response = await fetch("/api/staging/primary/layouts", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "x-csrf-token": csrfToken() },
+      body: JSON.stringify({ action, organizerId, layoutId: selectedLayoutId, ...(action === "bind" ? { eventId: bindEventId } : {}) }),
+    });
+    const body = await response.json();
+    if (!response.ok) return setLayoutNotice(body.error ?? "Unable to update layout.");
+    if (action === "publish") setLayouts((current) => current.map((item) => item.id === selectedLayoutId ? { ...item, status: "PUBLISHED" } : item));
+    setLayoutNotice(action === "publish" ? "Layout published." : "Layout bound to event inventory.");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -140,6 +173,16 @@ export default function VenueLayoutEditor({ organizers, busy = false, onCreate }
           <label className="flex items-center gap-2 self-end text-sm"><input type="checkbox" checked={gaZone.accessibility} onChange={(event) => setGaZone((current) => ({ ...current, accessibility: event.target.checked }))} />Accessible zone</label>
         </>}
       </fieldset>
+      <section className="mt-4 rounded-xl border border-blue-200 bg-blue-50/40 p-4" aria-label="Layout publishing and event binding">
+        <h3 className="text-sm font-semibold">Publish and bind layout</h3>
+        <p className="mt-1 text-xs text-slate-600">Load only your isolated staging drafts, publish a selected draft, then bind a published layout to an event.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="text-sm">Layout draft<select className={`${inputClass} mt-1`} value={selectedLayoutId} onChange={(event) => setSelectedLayoutId(event.target.value)}><option value="">Choose…</option>{layouts.map((item) => <option key={item.id} value={item.id}>{item.name} v{item.version} · {item.status}</option>)}</select></label>
+          <label className="text-sm">Event to bind<select className={`${inputClass} mt-1`} value={bindEventId} onChange={(event) => setBindEventId(event.target.value)}><option value="">Choose…</option>{events.map((event) => <option key={event.id} value={event.id}>{event.title}</option>)}</select></label>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondaryButtonClass} disabled={busy || !organizerId} onClick={() => void loadLayouts()}>Load layout drafts</button><button type="button" className={secondaryButtonClass} disabled={busy || !selectedLayoutId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "DRAFT"} onClick={() => void updateLayout("publish")}>Publish layout</button><button type="button" className={buttonClass} disabled={busy || !selectedLayoutId || !bindEventId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "PUBLISHED"} onClick={() => void updateLayout("bind")}>Bind layout to event</button></div>
+        {layoutNotice && <p role="status" className="mt-2 text-xs text-slate-600">{layoutNotice}</p>}
+      </section>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={secondaryButtonClass} disabled={busy || rows.length >= 26} onClick={() => setRows((current) => [...current, 8])}>Add row</button>
         <button type="button" className={secondaryButtonClass} disabled={busy || rows.length <= 1} onClick={() => setRows((current) => current.slice(0, -1))}>Remove last row</button>
