@@ -29,6 +29,11 @@ describe("primary reserved-seat selection", () => {
     expect(() => selectBestAvailableSeats(inventory, "event-1", 3)).toThrow("INSUFFICIENT_AVAILABLE_SEATS");
   });
 
+  it("breaks identical physical-seat ties by immutable inventory ID", () => {
+    const inventory = [seat("seat-z", "1"), seat("seat-a", "1")];
+    expect(selectBestAvailableSeats(inventory, "event-1", 1).map(({ id }) => id)).toEqual(["seat-a"]);
+  });
+
   it("builds an all-or-nothing compare-and-set hold contract from available seats", () => {
     const selected = [seat("seat-1", "1"), seat("seat-3", "3")];
 
