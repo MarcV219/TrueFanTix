@@ -1,0 +1,68 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+export type BuyerVenueSeat = {
+  id: string;
+  sectionCode: string;
+  rowCode: string;
+  label: string;
+  accessibility: boolean;
+  companionAllowed: boolean;
+  isAisle: boolean;
+  obstructedView: boolean;
+  status: "AVAILABLE" | "HELD" | "SOLD" | "CANCELLED" | "BLOCKED" | "PRODUCTION_KILLED";
+};
+
+type Props = { seats: BuyerVenueSeat[] };
+
+/**
+ * Staging buyer-side map controls intentionally stop at local selection.
+ * Checkout continues to use the existing GA flow until a buyer hold endpoint
+ * accepts the selected snapshot-scoped seat IDs.
+ */
+export default function BuyerVenueMap({ seats }: Props) {
+  const [accessibleOnly, setAccessibleOnly] = useState(false);
+  const [aisleOnly, setAisleOnly] = useState(false);
+  const [showUnavailable, setShowUnavailable] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const visibleSeats = useMemo(() => seats.filter((seat) =>
+    (showUnavailable || seat.status === "AVAILABLE")
+    && (!accessibleOnly || seat.accessibility)
+    && (!aisleOnly || seat.isAisle)), [accessibleOnly, aisleOnly, seats, showUnavailable]);
+  const rows = useMemo(() => {
+    const grouped = new Map<string, BuyerVenueSeat[]>();
+    for (const seat of visibleSeats) {
+      const key = `${seat.sectionCode}:${seat.rowCode}`;
+      grouped.set(key, [...(grouped.get(key) ?? []), seat]);
+    }
+    return [...grouped.entries()];
+  }, [visibleSeats]);
+
+  if (seats.length === 0) return null;
+
+  function toggleSeat(seat: BuyerVenueSeat) {
+    if (seat.status !== "AVAILABLE") return;
+    setSelectedIds((current) => current.includes(seat.id) ? current.filter((id) => id !== seat.id) : [...current, seat.id]);
+  }
+
+  return <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50/30 p-5" aria-label="Buyer venue map">
+    <div className="flex flex-wrap items-baseline justify-between gap-2"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Reserved seating</p><h2 className="mt-1 text-xl font-semibold">Choose seats on the venue map</h2></div><p className="text-xs text-slate-600">{selectedIds.length} selected</p></div>
+    <p className="mt-2 text-sm text-slate-600">Available seats are selectable. Selection is local until the reserved-seat checkout flow is enabled.</p>
+    <fieldset className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+      <legend className="sr-only">Seat filters</legend>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={accessibleOnly} onChange={(event) => setAccessibleOnly(event.target.checked)} />Accessible seats</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={aisleOnly} onChange={(event) => setAisleOnly(event.target.checked)} />Aisle seats</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={showUnavailable} onChange={(event) => setShowUnavailable(event.target.checked)} />Show unavailable</label>
+    </fieldset>
+    <p className="mt-3 text-xs text-slate-600" role="status">{visibleSeats.length} seat(s) shown</p>
+    {rows.length === 0 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-600">No seats match these filters.</p> : <div className="mt-4 space-y-3" aria-label="Venue map seats">
+      {rows.map(([key, rowSeats]) => <div key={key} className="flex flex-wrap items-center gap-2"><span className="w-16 text-xs font-bold">{rowSeats[0].sectionCode} · {rowSeats[0].rowCode}</span><div className="flex flex-wrap gap-1">{rowSeats.map((seat) => {
+        const available = seat.status === "AVAILABLE";
+        const selected = selectedIds.includes(seat.id);
+        const details = [seat.accessibility ? "accessible" : null, seat.companionAllowed ? "companion allowed" : null, seat.isAisle ? "aisle" : null, seat.obstructedView ? "obstructed view" : null].filter(Boolean).join(", ");
+        return <button type="button" key={seat.id} aria-label={`${seat.label} · ${available ? "available" : seat.status.toLowerCase()}${details ? ` · ${details}` : ""}`} aria-pressed={selected} disabled={!available} onClick={() => toggleSeat(seat)} className={`min-h-8 min-w-8 rounded px-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${selected ? "bg-blue-700 text-white" : available ? seat.accessibility ? "bg-violet-700 text-white" : "bg-white text-slate-900 ring-1 ring-slate-300" : "bg-slate-200 text-slate-600"}`}>{seat.label}</button>;
+      })}</div></div>)}
+    </div>}
+  </section>;
+}

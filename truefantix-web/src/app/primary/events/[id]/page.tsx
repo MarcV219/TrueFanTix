@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
+import BuyerVenueMap from "@/components/primary/buyer-venue-map";
 import PrimaryCheckoutPanel from "./primary-checkout-panel";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export default async function PrimaryEventPage({ params }: { params: Promise<{ i
     if (capability.environmentId !== "isolated-preview" || process.env.VERCEL_ENV !== "preview") notFound();
   } catch { notFound(); }
   const { id } = await params;
-  const event = await prisma.primaryEvent.findFirst({ where: { id, status: "APPROVED", organizer: { status: "APPROVED" } }, include: { organizer: { select: { displayName: true } }, ticketTypes: { where: { status: "ACTIVE" }, orderBy: { basePriceMinor: "asc" } }, reservations: { where: { OR: [{ status: "PAYMENT_COMMITTED" }, { status: "HELD", expiresAt: { gt: new Date() } }] }, select: { ticketTypeId: true, quantity: true } } } });
+  const event = await prisma.primaryEvent.findFirst({ where: { id, status: "APPROVED", organizer: { status: "APPROVED" } }, include: { organizer: { select: { displayName: true } }, ticketTypes: { where: { status: "ACTIVE" }, orderBy: { basePriceMinor: "asc" } }, reservations: { where: { OR: [{ status: "PAYMENT_COMMITTED" }, { status: "HELD", expiresAt: { gt: new Date() } }] }, select: { ticketTypeId: true, quantity: true } }, layoutSnapshot: { select: { seats: { orderBy: [{ sectionCode: "asc" }, { rowCode: "asc" }, { seatCode: "asc" }], select: { id: true, sectionCode: true, rowCode: true, label: true, accessibility: true, companionAllowed: true, isAisle: true, obstructedView: true, status: true } } } } } });
   if (!event || event.startsAtLocal <= new Date()) notFound();
   const ticketTypes = event.ticketTypes.map((type) => ({ ...type, available: Math.max(0, type.allocatedQuantity - event.reservations.filter((item) => item.ticketTypeId === type.id).reduce((sum, item) => sum + item.quantity, 0)) }));
   return <main className="mx-auto min-h-screen max-w-4xl px-5 py-10">
@@ -31,6 +32,7 @@ export default async function PrimaryEventPage({ params }: { params: Promise<{ i
         <p className="mt-6 whitespace-pre-wrap text-slate-700">{event.description}</p>
         {event.accessibilityInfo && <p className="mt-5 text-sm"><strong>Accessibility:</strong> {event.accessibilityInfo}</p>}
         <div className="mt-6 rounded-xl border border-slate-200 p-4 text-sm"><strong>Pilot policy:</strong> {event.draftPolicyText}</div>
+        <BuyerVenueMap seats={event.layoutSnapshot?.seats ?? []} />
       </article>
       <PrimaryCheckoutPanel eventId={event.id} ticketTypes={ticketTypes.map((type) => ({ id: type.id, name: type.name, description: type.description, currency: type.currency, basePriceMinor: type.basePriceMinor, minimumPerOrder: type.minimumPerOrder, maximumPerOrder: type.maximumPerOrder, available: type.available }))} />
     </div>
