@@ -51,13 +51,13 @@ const layout = {
   }],
 };
 
-function createDraftRequest(csrfToken?: string) {
+function createDraftRequest(csrfToken?: string, layoutInput: unknown = layout) {
   const headers = new Headers({ "content-type": "application/json" });
   if (csrfToken !== undefined) headers.set("x-csrf-token", csrfToken);
   return new Request("http://localhost/api/staging/primary/layouts", {
     method: "POST",
     headers,
-    body: JSON.stringify({ organizerId: "organizer-1", layout }),
+    body: JSON.stringify({ organizerId: "organizer-1", layout: layoutInput }),
   });
 }
 
@@ -140,5 +140,22 @@ describe("primary staging layouts route guards", () => {
 
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual(expect.objectContaining({ ok: false, error: "DUPLICATE_SEAT_CODE" }));
+  });
+
+  it("returns the normalizer's duplicate GA-zone error without persisting a draft", async () => {
+    const duplicateGaZones = {
+      name: "Duplicate zones",
+      sections: [
+        { code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "Lawn GA", capacity: 100 } },
+        { code: "FLOOR", name: "Floor", kind: "GENERAL_ADMISSION", gaZone: { code: " ga ", name: "Floor GA", capacity: 100 } },
+      ],
+    };
+    mockCreateDraft.mockRejectedValue(new PrimaryDomainError("DUPLICATE_GA_ZONE_CODE"));
+
+    const response = await POST(createDraftRequest("valid-token", duplicateGaZones));
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "DUPLICATE_GA_ZONE_CODE" });
+    expect(mockCreateDraft).toHaveBeenCalledWith(expect.objectContaining({ layout: duplicateGaZones }));
   });
 });

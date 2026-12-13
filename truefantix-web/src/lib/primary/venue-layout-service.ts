@@ -30,6 +30,7 @@ export function normalizeVenueLayoutImport(input: VenueLayoutImport): Normalized
   const name = label(input.name, "", "LAYOUT_NAME");
   if (!Array.isArray(input.sections) || input.sections.length < 1 || input.sections.length > 24) throw new PrimaryDomainError("INVALID_LAYOUT_SECTIONS");
   const sectionCodes = new Set<string>();
+  const gaZoneCodes = new Set<string>();
   const sections = orderByCode(input.sections.map((section) => {
     const sectionCode = code(section.code, "SECTION_CODE");
     if (sectionCodes.has(sectionCode)) throw new PrimaryDomainError("DUPLICATE_SECTION_CODE"); sectionCodes.add(sectionCode);
@@ -37,7 +38,10 @@ export function normalizeVenueLayoutImport(input: VenueLayoutImport): Normalized
       if (section.rows?.length || !section.gaZone) throw new PrimaryDomainError("INVALID_GA_SECTION");
       const zone = section.gaZone;
       if (!Number.isSafeInteger(zone.capacity) || zone.capacity <= 0 || zone.capacity > 100000) throw new PrimaryDomainError("INVALID_GA_CAPACITY");
-      return { code: sectionCode, name: label(section.name, sectionCode, "SECTION_NAME"), kind: section.kind, gaZone: { code: code(zone.code, "GA_ZONE_CODE"), name: label(zone.name, zone.code, "GA_ZONE_NAME"), capacity: zone.capacity, accessibility: !!zone.accessibility } } as Section;
+      const gaZoneCode = code(zone.code, "GA_ZONE_CODE");
+      if (gaZoneCodes.has(gaZoneCode)) throw new PrimaryDomainError("DUPLICATE_GA_ZONE_CODE");
+      gaZoneCodes.add(gaZoneCode);
+      return { code: sectionCode, name: label(section.name, sectionCode, "SECTION_NAME"), kind: section.kind, gaZone: { code: gaZoneCode, name: label(zone.name, zone.code, "GA_ZONE_NAME"), capacity: zone.capacity, accessibility: !!zone.accessibility } } as Section;
     }
     if (section.kind !== "RESERVED_SEATING" || !section.rows?.length || section.gaZone) throw new PrimaryDomainError("INVALID_RESERVED_SECTION");
     if (section.rows.length > 100) throw new PrimaryDomainError("TOO_MANY_ROWS");

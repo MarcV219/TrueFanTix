@@ -43,6 +43,13 @@ describe("primary venue layout import normalization", () => {
     expect(normalized).toMatchObject({ name: "Lawn layout", sections: [{ code: "LAWN", name: "Festival lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA-LAWN", name: "Lawn access", capacity: 250, accessibility: true } }] });
   });
 
+  it("rejects layout-wide duplicate GA-zone codes before persistence", () => {
+    expect(() => normalizeVenueLayoutImport({ name: "Duplicate GA zones", sections: [
+      { code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "Lawn GA", capacity: 100 } },
+      { code: "FLOOR", name: "Floor", kind: "GENERAL_ADMISSION", gaZone: { code: " ga ", name: "Floor GA", capacity: 100 } },
+    ] })).toThrow("DUPLICATE_GA_ZONE_CODE");
+  });
+
   it("canonicalizes out-of-order sections, rows, and seat codes into one stable import", () => {
     const ordered = normalizeVenueLayoutImport({ name: "Small hall", sections: [
       { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1" }, { code: "2" }, { code: "10" }] }] },
