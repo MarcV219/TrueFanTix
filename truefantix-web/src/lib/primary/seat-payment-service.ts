@@ -42,8 +42,8 @@ export class PrimaryEventSeatPaymentService {
     return this.db.$transaction(async (tx) => {
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
       if (replay) {
-        const payload = replay.payloadJson as Partial<{ organizerId: string; eventId: string; orderId: string; paymentAttemptId: string; seatIds: string[]; holdToken: string }>;
-        if (payload.organizerId !== input.organizerId || payload.eventId !== input.eventId || payload.orderId !== orderId || payload.paymentAttemptId !== paymentAttemptId || payload.holdToken !== holdToken || JSON.stringify(payload.seatIds) !== JSON.stringify(input.seatIds)) throw new PrimaryDomainError("SEAT_FINALIZATION_IDEMPOTENCY_CONFLICT");
+        const payload = replay.payloadJson as Partial<{ organizerId: string; eventId: string; layoutSnapshotId: string; orderId: string; paymentAttemptId: string; seatIds: string[]; holdToken: string }>;
+        if (payload.organizerId !== input.organizerId || payload.eventId !== input.eventId || payload.layoutSnapshotId !== input.layoutSnapshotId || payload.orderId !== orderId || payload.paymentAttemptId !== paymentAttemptId || payload.holdToken !== holdToken || JSON.stringify(payload.seatIds) !== JSON.stringify(input.seatIds)) throw new PrimaryDomainError("SEAT_FINALIZATION_IDEMPOTENCY_CONFLICT");
         return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: input.seatIds.length, replayed: true };
       }
       const order = await tx.primaryOrder.findFirst({ where: { id: orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.actorUserId, status: "PAID" }, select: { id: true } });
@@ -66,7 +66,7 @@ export class PrimaryEventSeatPaymentService {
         after: { eventId: input.eventId, organizerId: input.organizerId, status: "SOLD", quantity: input.seatIds.length },
         requestId: input.requestId,
         topic: "primary.event-seat.sold",
-        payload: { organizerId: input.organizerId, eventId: input.eventId, orderId, paymentAttemptId, seatIds: input.seatIds, holdToken },
+        payload: { organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, orderId, paymentAttemptId, seatIds: input.seatIds, holdToken },
         idempotencyKey,
       });
       return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: sold.count, replayed: false };

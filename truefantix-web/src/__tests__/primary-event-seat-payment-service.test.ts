@@ -55,7 +55,7 @@ describe("primary event-seat payment finalization", () => {
 
   it("replays a matching persisted finalization without a second inventory mutation", async () => {
     const { tx, service } = fixture();
-    tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: { organizerId: "org-1", eventId: "event-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1" } });
+    tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: { organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1" } });
     await expect(service.finalizeHeldSeats(input)).resolves.toEqual({ eventId: "event-1", orderId: "order-1", seatIds: ["seat-1", "seat-2"], soldCount: 2, replayed: true });
     expect(tx.primaryOrder.findFirst).not.toHaveBeenCalled();
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
@@ -64,9 +64,20 @@ describe("primary event-seat payment finalization", () => {
 
   it("fails closed when a replayed finalization request changes its hold scope", async () => {
     const { tx, service } = fixture();
-    tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: { organizerId: "org-1", eventId: "event-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1" } });
+    tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: { organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1" } });
 
     await expect(service.finalizeHeldSeats({ ...input, holdToken: "hold-2" })).rejects.toThrow("SEAT_FINALIZATION_IDEMPOTENCY_CONFLICT");
+    expect(tx.primaryOrder.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when a replayed finalization request changes its layout snapshot", async () => {
+    const { tx, service } = fixture();
+    tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: { organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1" } });
+
+    await expect(service.finalizeHeldSeats({ ...input, layoutSnapshotId: "snapshot-2" })).rejects.toThrow("SEAT_FINALIZATION_IDEMPOTENCY_CONFLICT");
+
     expect(tx.primaryOrder.findFirst).not.toHaveBeenCalled();
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
