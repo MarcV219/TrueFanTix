@@ -39,7 +39,7 @@ export class PrimaryEventSeatAdmissionService {
       }
       const admitted = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, id: { in: input.seatIds }, status: "SOLD", admittedAt: null },
-        data: { admittedAt },
+        data: { admittedAt, version: { increment: 1 } },
       });
       if (admitted.count !== input.seatIds.length) throw new PrimaryDomainError("SEAT_NOT_ADMISSIBLE");
       await recordPrimaryAuditAndOutbox(this.capability, tx as never, {

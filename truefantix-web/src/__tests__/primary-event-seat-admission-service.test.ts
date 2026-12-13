@@ -28,7 +28,7 @@ describe("primary event-seat admission scans", () => {
     expect(authorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({ allowedRoles: ["OWNER", "EVENT_MANAGER", "SCANNER"], allowPlatformAdmin: false }));
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
       where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "SOLD", admittedAt: null },
-      data: { admittedAt: now },
+      data: { admittedAt: now, version: { increment: 1 } },
     });
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_ADMITTED", topic: "primary.event-seat.admitted" }));
   });
