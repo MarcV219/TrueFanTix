@@ -48,18 +48,24 @@ describe("primary event layout inventory materialization", () => {
     const source = {
       sections: [{
         code: "ORCH", rows: [{ code: "A", seats: [{ id: "seat-1", code: "1", label: "A1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "PRODUCTION_KILLED" as const, blockedReason: null, killedAt: seatKilledAt }] }],
-        gaZones: [{ id: "zone-1", code: "GA", capacity: 50, status: "PRODUCTION_KILLED" as const, blockedReason: null, killedAt: zoneKilledAt }],
+        gaZones: [{ id: "zone-1", code: "GA", capacity: 50, status: "PRODUCTION_KILLED" as const, blockedReason: null as string | null, killedAt: zoneKilledAt }],
       }],
     };
     const inventory = materializeEventLayoutInventory(source, { organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1" });
 
     seatKilledAt.setUTCFullYear(2030);
     zoneKilledAt.setUTCFullYear(2030);
+    source.sections[0].rows[0].seats[0].label = "Edited A1";
+    source.sections[0].rows[0].seats[0].accessibility = true;
+    source.sections[0].gaZones[0].capacity = 999;
+    source.sections[0].gaZones[0].blockedReason = "Edited zone";
 
     expect(inventory.seats[0].killedAt).toEqual(new Date("2026-01-01T00:00:00.000Z"));
     expect(inventory.zones[0].killedAt).toEqual(new Date("2026-01-02T00:00:00.000Z"));
     expect(inventory.seats[0].killedAt).not.toBe(seatKilledAt);
     expect(inventory.zones[0].killedAt).not.toBe(zoneKilledAt);
+    expect(inventory.seats[0]).toMatchObject({ label: "A1", accessibility: false });
+    expect(inventory.zones[0]).toMatchObject({ capacity: 50, blockedReason: null });
   });
 
   it("replays a matching snapshot without mutating inventory or emitting new audit evidence", async () => {
