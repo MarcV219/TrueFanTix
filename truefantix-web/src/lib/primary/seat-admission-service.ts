@@ -18,14 +18,21 @@ function uniqueSeatIds(seatIds: string[]) {
   if (new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
 }
 
+function requestId(value: string) {
+  const normalized = value.trim();
+  if (!normalized) throw new PrimaryDomainError("SEAT_ADMISSION_REQUEST_REQUIRED");
+  return normalized;
+}
+
 /** Records a scanner-authorized, exact-seat admission receipt without exposing credentials. */
 export class PrimaryEventSeatAdmissionService {
   constructor(private readonly db: SeatAdmissionDb, private readonly capability: PrimaryPreflightCapability, private readonly clock: () => Date = () => new Date()) {}
 
   admitSoldSeats(input: { actor: Actor; organizerId: string; eventId: string; seatIds: string[]; requestId: string }) {
     uniqueSeatIds(input.seatIds);
+    const scanRequestId = requestId(input.requestId);
     const admittedAt = this.clock();
-    const idempotencyKey = `${input.requestId}:event-seats-admitted`;
+    const idempotencyKey = `${scanRequestId}:event-seats-admitted`;
     return this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "EVENT_MANAGER", "SCANNER"], capability: this.capability, allowPlatformAdmin: false });
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
@@ -49,9 +56,9 @@ export class PrimaryEventSeatAdmissionService {
         actorType: "USER",
         action: "EVENT_SEATS_ADMITTED",
         targetType: "PrimaryEventSeatInventory",
-        targetId: `${input.eventId}:${input.requestId}`,
+        targetId: `${input.eventId}:${scanRequestId}`,
         after: { organizerId: input.organizerId, eventId: input.eventId, status: "SOLD", quantity: input.seatIds.length },
-        requestId: input.requestId,
+        requestId: scanRequestId,
         topic: "primary.event-seat.admitted",
         payload: { organizerId: input.organizerId, eventId: input.eventId, seatIds: input.seatIds, admittedAt: admittedAt.toISOString() },
         idempotencyKey,

@@ -63,4 +63,11 @@ describe("primary event-seat admission scans", () => {
     expect(() => service.admitSoldSeats({ ...input, seatIds: ["seat-1", "seat-1"] })).toThrow("DUPLICATE_SEAT_SELECTION");
     expect(db.$transaction).not.toHaveBeenCalled();
   });
+
+  it("rejects a blank scan request ID before a transaction begins", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.admitSoldSeats({ ...input, requestId: "  " })).toThrow("SEAT_ADMISSION_REQUEST_REQUIRED");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
 });
