@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useBuyerSeatSelection } from "./buyer-seat-selection";
 
 export type BuyerVenueSeat = {
   id: string;
@@ -22,6 +23,7 @@ type Props = { seats: BuyerVenueSeat[] };
  * accepts the selected snapshot-scoped seat IDs.
  */
 export default function BuyerVenueMap({ seats }: Props) {
+  const selection = useBuyerSeatSelection();
   const [accessibleOnly, setAccessibleOnly] = useState(false);
   const [aisleOnly, setAisleOnly] = useState(false);
   const [showUnavailable, setShowUnavailable] = useState(false);
@@ -43,12 +45,16 @@ export default function BuyerVenueMap({ seats }: Props) {
 
   function toggleSeat(seat: BuyerVenueSeat) {
     if (seat.status !== "AVAILABLE") return;
-    setSelectedIds((current) => current.includes(seat.id) ? current.filter((id) => id !== seat.id) : [...current, seat.id]);
+    setSelectedIds((current) => {
+      const next = current.includes(seat.id) ? current.filter((id) => id !== seat.id) : [...current, seat.id];
+      selection?.setSeatIds(next);
+      return next;
+    });
   }
 
   return <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50/30 p-5" aria-label="Buyer venue map">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Reserved seating</p><h2 className="mt-1 text-xl font-semibold">Choose seats on the venue map</h2></div><p className="text-xs text-slate-600">{selectedIds.length} selected</p></div>
-    <p className="mt-2 text-sm text-slate-600">Available seats are selectable. Selection is local until the reserved-seat checkout flow is enabled.</p>
+    <p className="mt-2 text-sm text-slate-600">Available seats are selectable. Your selected seats will be held before test checkout begins.</p>
     <fieldset className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
       <legend className="sr-only">Seat filters</legend>
       <label className="flex items-center gap-2"><input type="checkbox" checked={accessibleOnly} onChange={(event) => setAccessibleOnly(event.target.checked)} />Accessible seats</label>

@@ -2,6 +2,7 @@ import "@testing-library/jest-dom";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import BuyerVenueMap from "@/components/primary/buyer-venue-map";
+import { BuyerSeatSelectionProvider, useBuyerSeatSelection } from "@/components/primary/buyer-seat-selection";
 
 const seats = [
   { id: "a1", sectionCode: "ORCH", rowCode: "A", label: "A1", accessibility: true, companionAllowed: true, isAisle: true, obstructedView: false, status: "AVAILABLE" as const },
@@ -25,5 +26,18 @@ describe("buyer venue map", () => {
     await user.click(accessibleSeat);
     expect(accessibleSeat).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("1 selected")).toBeInTheDocument();
+  });
+
+  it("passes the selected snapshot-scoped seat IDs to the checkout selection boundary", async () => {
+    function SelectionBoundary() {
+      const selection = useBuyerSeatSelection();
+      return <output data-testid="selection">{JSON.stringify(selection?.selection)}</output>;
+    }
+
+    const user = userEvent.setup();
+    render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={seats} /><SelectionBoundary /></BuyerSeatSelectionProvider>);
+
+    await user.click(screen.getByRole("button", { name: /A1 · available/ }));
+    expect(screen.getByTestId("selection")).toHaveTextContent('{"layoutSnapshotId":"snapshot-1","seatIds":["a1"]}');
   });
 });
