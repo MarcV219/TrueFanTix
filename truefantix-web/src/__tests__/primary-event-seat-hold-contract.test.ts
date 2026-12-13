@@ -98,6 +98,49 @@ describe("event seat hold contract", () => {
     }));
   });
 
+  it("rolls back every staged seat when a stale overlapping exact hold loses one versioned seat", async () => {
+    let persisted = [seat("seat-1"), seat("seat-2")];
+    const updateMany = jest.fn();
+    const db = {
+      $transaction: async (callback: (value: { primaryEventSeatInventory: { findMany(args: object): Promise<typeof persisted>; updateMany(args: { where: any; data: any }): Promise<{ count: number }> } }) => Promise<unknown>) => {
+        const staged = persisted.map((item) => ({ ...item }));
+        const tx = {
+          primaryEventSeatInventory: {
+            findMany: jest.fn().mockResolvedValue(staged.map((item) => ({ ...item }))),
+            updateMany: updateMany.mockImplementation(async ({ where, data }) => {
+              if (where.status === "HELD") return { count: 0 };
+              // Simulate a concurrent holder changing seat-2 after this
+              // transaction observed both seats. The database reports only
+              // seat-1 as conditionally updated.
+              const held = staged.filter((item) => item.id === "seat-1" && item.status === "AVAILABLE" && where.OR.some((candidate: { id: string; version: number }) => candidate.id === item.id && candidate.version === item.version));
+              held.forEach((item) => Object.assign(item, data, { version: item.version + 1 }));
+              return { count: held.length };
+            }),
+          },
+        };
+        try {
+          const result = await callback(tx);
+          persisted = staged;
+          return result;
+        } catch (error) {
+          // Mirrors the serializable database transaction: staged partial
+          // updates cannot survive the service's conflict exception.
+          throw error;
+        }
+      },
+    };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    await expect(service.createExactHold({
+      eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1", "seat-2"], holdToken: "stale-overlap", expiresAt,
+    })).rejects.toThrow("SEAT_HOLD_CONFLICT");
+
+    expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ OR: [{ id: "seat-1", version: 0 }, { id: "seat-2", version: 0 }] }),
+    }));
+    expect(persisted).toEqual([seat("seat-1"), seat("seat-2")]);
+  });
+
   it("rejects a stale observed seat version without holding any seat", async () => {
     const stale = new Date("2026-12-12T12:00:01.000Z");
     const { tx, service } = fixture([seat("seat-1", { updatedAt: stale })], 0);
