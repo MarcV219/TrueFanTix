@@ -4,6 +4,9 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
+import { PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
+import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
+import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
 import { PrimaryEventSeatHoldService } from "@/lib/primary/seat-hold-service";
 import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 
@@ -82,6 +85,28 @@ if (!databaseUrl) {
         accessibility: true, status: "BLOCKED", blockedReason: "Weather hold",
       } });
       return layout;
+    }
+
+    async function seedPaidOrder(scope: Awaited<ReturnType<typeof seedScope>>, suffix: string) {
+      const now = new Date();
+      const reservation = await db.primaryInventoryReservation.create({ data: {
+        organizerId: scope.organizer.id, eventId: scope.event.id, ticketTypeId: scope.ticketType.id, buyerUserId: scope.user.id,
+        quantity: 1, expiresAt: new Date(now.getTime() + 60_000), createIdempotencyKey: `seat-integration-reservation-${suffix}-${runId}`,
+      } });
+      const order = await db.primaryOrder.create({ data: {
+        organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: scope.user.id, reservationId: reservation.id,
+        status: "PAID", currency: "CAD", faceValueSubtotalMinor: 2500, grossTotalMinor: 2500,
+        createIdempotencyKey: `seat-integration-order-${suffix}-${runId}`,
+        prepareIdempotencyKey: `seat-integration-prepare-${suffix}-${runId}`, prepareReconciliationDelayMs: 60_000,
+        paymentProcessingAt: now, paidAt: now,
+      } });
+      const attempt = await db.primaryPaymentAttempt.create({ data: {
+        organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: scope.user.id, reservationId: reservation.id,
+        orderId: order.id, status: "SUCCEEDED", expectedAmountMinor: 2500, currency: "CAD",
+        createIdempotencyKey: `seat-integration-payment-${suffix}-${runId}`, providerIntentId: `pi_seat_${suffix}_${runId}`,
+        providerCreatedAt: now, terminalAt: now,
+      } });
+      return { order, attempt };
     }
 
     afterAll(async () => {
@@ -202,6 +227,68 @@ if (!databaseUrl) {
       expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
       await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: eventSeat.id }, select: { status: true, holdToken: true, version: true } }))
         .resolves.toMatchObject({ status: "HELD", holdToken: expect.stringMatching(new RegExp(`^race-[ab]-${runId}$`)), version: 1 });
+    });
+
+    it("persists the snapshot-scoped payment hold binding and finalizes its matching held seat exactly once", async () => {
+      const scope = await seedScope("payment-finalization");
+      const layout = await seedLayout(scope.organizer.id, `Payment finalization ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `payment-bind-layout-${runId}`,
+      });
+      const eventSeat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "AVAILABLE" }, select: { id: true },
+      });
+      const token = `payment-hold-${runId}`;
+      const now = new Date();
+      const holds = new PrimaryEventSeatHoldService(db as never, () => now);
+      await holds.createExactHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, seatIds: [eventSeat.id], holdToken: token, expiresAt: new Date(now.getTime() + 60_000) });
+      const { order, attempt } = await seedPaidOrder(scope, "finalization");
+      const paymentBindings = new PrimaryPaymentSeatHoldBindingService(db as never);
+      const bindingInput = { paymentAttemptId: attempt.id, organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: scope.user.id, layoutSnapshotId: binding.snapshot.id, holdToken: token, seatIds: [eventSeat.id], now };
+      await expect(paymentBindings.bind(bindingInput)).resolves.toMatchObject({ replayed: false, layoutSnapshotId: binding.snapshot.id, holdToken: token });
+      await expect(paymentBindings.bind(bindingInput)).resolves.toMatchObject({ replayed: true });
+
+      const payments = new PrimaryEventSeatPaymentService(db as never, capability, () => now);
+      const input = { actorUserId: scope.user.id, organizerId: scope.organizer.id, eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, orderId: order.id, paymentAttemptId: attempt.id, seatIds: [eventSeat.id], holdToken: token, requestId: `payment-finalize-${runId}` };
+      await expect(payments.finalizeHeldSeats(input)).resolves.toMatchObject({ soldCount: 1, replayed: false });
+      await expect(payments.finalizeHeldSeats(input)).resolves.toMatchObject({ soldCount: 1, replayed: true });
+      await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: eventSeat.id }, select: { status: true, holdToken: true, layoutSnapshotId: true } }))
+        .resolves.toEqual({ status: "SOLD", holdToken: null, layoutSnapshotId: binding.snapshot.id });
+      expect(await db.primaryPaymentSeatHoldBinding.count({ where: { paymentAttemptId: attempt.id } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { idempotencyKey: `${input.requestId}:event-seats-sold` } })).toBe(1);
+    });
+
+    it("serializes expired-hold reclaim with a replacement hold and a competing cancellation", async () => {
+      const scope = await seedScope("reclaim-cancellation");
+      const layout = await seedLayout(scope.organizer.id, `Reclaim cancellation ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `reclaim-bind-layout-${runId}`,
+      });
+      const expiredSeat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "AVAILABLE" }, select: { id: true },
+      });
+      const soldSeat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, id: { not: expiredSeat.id } }, select: { id: true },
+      });
+      const now = new Date();
+      await db.primaryEventSeatInventory.updateMany({ where: { id: expiredSeat.id }, data: { status: "HELD", holdToken: `expired-${runId}`, holdExpiresAt: new Date(now.getTime() - 1_000) } });
+      await db.primaryEventSeatInventory.updateMany({ where: { id: soldSeat.id }, data: { status: "SOLD", blockedReason: null, killedAt: null } });
+      const holds = new PrimaryEventSeatHoldService(db as never, () => now);
+      const cancellation = new PrimaryEventSeatCancellationService(db as never, capability, () => now);
+      const replacement = holds.createExactHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, seatIds: [expiredSeat.id], holdToken: `replacement-${runId}`, expiresAt: new Date(now.getTime() + 60_000) });
+      const cancelOne = cancellation.cancelSoldSeats({ actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id, eventId: scope.event.id, seatIds: [soldSeat.id], cancellationKey: `cancel-a-${runId}`, requestId: `cancel-a-${runId}` });
+      const cancelTwo = cancellation.cancelSoldSeats({ actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id, eventId: scope.event.id, seatIds: [soldSeat.id], cancellationKey: `cancel-b-${runId}`, requestId: `cancel-b-${runId}` });
+      const results = await Promise.allSettled([replacement, cancelOne, cancelTwo]);
+      expect(results[0].status).toBe("fulfilled");
+      expect(results.slice(1).filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.slice(1).filter((result) => result.status === "rejected")).toHaveLength(1);
+      await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: expiredSeat.id }, select: { status: true, holdToken: true, version: true } }))
+        .resolves.toEqual({ status: "HELD", holdToken: `replacement-${runId}`, version: 1 });
+      await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: soldSeat.id }, select: { status: true, cancellationKey: true } }))
+        .resolves.toMatchObject({ status: "CANCELLED", cancellationKey: expect.stringMatching(new RegExp(`^cancel-[ab]-${runId}$`)) });
+      expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-seat.cancelled" } })).toBe(1);
     });
   });
 }

@@ -13,7 +13,14 @@ export function bindPaymentSeatHoldInTransaction(tx: BindingTx, input: PaymentSe
   return (async () => {
     const existing = await tx.primaryPaymentSeatHoldBinding.findUnique({ where: { paymentAttemptId: input.paymentAttemptId } });
     if (existing) {
-      if (JSON.stringify(existing) !== JSON.stringify(identity)) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_CONFLICT");
+      if (
+        existing.organizerId !== identity.organizerId
+        || existing.eventId !== identity.eventId
+        || existing.buyerUserId !== identity.buyerUserId
+        || existing.layoutSnapshotId !== identity.layoutSnapshotId
+        || existing.holdToken !== identity.holdToken
+        || JSON.stringify(existing.seatIds) !== JSON.stringify(identity.seatIds)
+      ) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_CONFLICT");
       return { ...identity, replayed: true };
     }
     const attempt = await tx.primaryPaymentAttempt.findFirst({ where: { id: input.paymentAttemptId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.buyerUserId }, select: { id: true } });
