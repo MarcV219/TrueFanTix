@@ -40,6 +40,13 @@ describe("primary event-seat cancellation", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("rejects a blank cancellation request ID before opening a transaction", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.cancelSoldSeats({ ...input, requestId: "   " })).toThrow("SEAT_CANCELLATION_REQUEST_REQUIRED");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("fails closed for a mixed held/already-admitted selection without mutation", async () => {
     const { tx, service } = fixture([{ ...sold("seat-1"), admittedAt: now }, sold("seat-2")]);
 

@@ -28,6 +28,8 @@ export class PrimaryEventSeatCancellationService {
     selection(input.seatIds);
     const cancellationKey = input.cancellationKey.trim();
     if (!cancellationKey) throw new PrimaryDomainError("SEAT_CANCELLATION_KEY_REQUIRED");
+    const requestId = input.requestId.trim();
+    if (!requestId) throw new PrimaryDomainError("SEAT_CANCELLATION_REQUEST_REQUIRED");
     const cancelledAt = this.clock();
     return this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
@@ -52,10 +54,10 @@ export class PrimaryEventSeatCancellationService {
         targetType: "PrimaryEventSeatInventory",
         targetId: `${input.eventId}:${cancellationKey}`,
         after: { organizerId: input.organizerId, eventId: input.eventId, status: "CANCELLED", quantity: input.seatIds.length },
-        requestId: input.requestId,
+        requestId,
         topic: "primary.event-seat.cancelled",
         payload: { organizerId: input.organizerId, eventId: input.eventId, seatIds: input.seatIds, cancellationKey, refundId: input.refundId ?? null },
-        idempotencyKey: `${input.requestId}:event-seats-cancelled`,
+        idempotencyKey: `${requestId}:event-seats-cancelled`,
       });
       return { eventId: input.eventId, seatIds: input.seatIds, cancellationKey, cancelledAt, replayed: false };
     }, { isolationLevel: "Serializable" });
