@@ -45,7 +45,7 @@ describe("event seat hold contract", () => {
       where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-2", "seat-1"] } },
     }));
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith({
-      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-2", "seat-1"] }, status: "AVAILABLE" },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-2", updatedAt: now }, { id: "seat-1", updatedAt: now }] },
       data: { status: "HELD", holdToken: "exact-1", holdExpiresAt: expiresAt },
     });
   });
@@ -81,7 +81,7 @@ describe("event seat hold contract", () => {
     })).resolves.toMatchObject({ seatIds: ["seat-1", "seat-2"] });
 
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1", "seat-2"] }, status: "AVAILABLE" },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-1", updatedAt: now }, { id: "seat-2", updatedAt: now }] },
     }));
   });
 
@@ -95,6 +95,13 @@ describe("event seat hold contract", () => {
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       where: expect.objectContaining({ status: "AVAILABLE", layoutSnapshotId: "snapshot-1" }),
     }));
+  });
+
+  it("rejects a stale observed updatedAt version without holding any seat", async () => {
+    const stale = new Date("2026-12-12T12:00:01.000Z");
+    const { tx, service } = fixture([seat("seat-1", { updatedAt: stale })], 0);
+    await expect(service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "stale-1", expiresAt })).rejects.toThrow("SEAT_HOLD_CONFLICT");
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: [{ id: "seat-1", updatedAt: stale }] }) }));
   });
 
   it("allows only one concurrent exact claim to win for the same seat and snapshot", async () => {

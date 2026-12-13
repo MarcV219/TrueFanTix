@@ -17,6 +17,7 @@ const holdToken = (value: string) => {
   if (!normalized) throw new PrimaryDomainError("SEAT_HOLD_TOKEN_REQUIRED");
   return normalized;
 };
+const versionedAvailable = (plan: ReturnType<typeof buildSeatHoldPlan>) => plan.seatIds.map((id) => ({ id, updatedAt: plan.expectedUpdatedAt[id] }));
 
 /**
  * Uses one serializable transaction and a conditional AVAILABLE update. A
@@ -47,7 +48,7 @@ export class PrimaryEventSeatHoldService {
       const selected = selectExactSeats(inventory, input.eventId, input.seatIds, input.layoutSnapshotId);
       const plan = buildSeatHoldPlan(input.eventId, selected);
       const changed = await tx.primaryEventSeatInventory.updateMany({
-        where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: plan.expectedAvailableIds }, status: "AVAILABLE" },
+        where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, status: "AVAILABLE", OR: versionedAvailable(plan) },
         data: { status: "HELD", holdToken: token, holdExpiresAt: input.expiresAt },
       });
       if (changed.count !== plan.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_CONFLICT");
@@ -69,7 +70,7 @@ export class PrimaryEventSeatHoldService {
       const selected = selectBestAvailableSeats(inventory, input.eventId, input.quantity, input.layoutSnapshotId);
       const plan = buildSeatHoldPlan(input.eventId, selected);
       const changed = await tx.primaryEventSeatInventory.updateMany({
-        where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: plan.expectedAvailableIds }, status: "AVAILABLE" },
+        where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, status: "AVAILABLE", OR: versionedAvailable(plan) },
         data: { status: "HELD", holdToken: token, holdExpiresAt: input.expiresAt },
       });
       if (changed.count !== plan.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_CONFLICT");
