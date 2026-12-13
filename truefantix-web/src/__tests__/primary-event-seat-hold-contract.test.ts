@@ -105,6 +105,37 @@ describe("event seat hold contract", () => {
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: [{ id: "seat-1", version: 0 }] }) }));
   });
 
+  it("fails closed when best available loses a version CAS while the seat remains available", async () => {
+    const inventory = [seat("seat-1", { seatCode: "1", version: 0 })];
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockImplementation(async () => {
+          const observed = inventory.map((item) => ({ ...item }));
+          inventory[0].version = 1;
+          return observed;
+        }),
+        updateMany: jest.fn()
+          .mockResolvedValueOnce({ count: 0 })
+          .mockImplementation(async ({ where }: { where: { OR?: Array<{ id: string; version: number }> } }) => ({
+            count: where.OR?.every(({ id, version }) => inventory.some((item) => item.id === id && item.version === version)) ? 1 : 0,
+          })),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    // Simulate another transaction incrementing its version after our read,
+    // without changing availability; status-only predicates would incorrectly win.
+    await expect(service.createBestAvailableHold({
+      eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 1, holdToken: "best-stale", expiresAt,
+    })).rejects.toThrow("SEAT_HOLD_CONFLICT");
+
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ OR: [{ id: "seat-1", version: 0 }] }),
+    }));
+    expect(inventory[0]).toMatchObject({ status: "AVAILABLE", version: 1 });
+  });
+
   it("allows only one concurrent exact claim to win for the same seat and snapshot", async () => {
     const inventory = [{ ...seat("seat-1"), status: "AVAILABLE" as "AVAILABLE" | "HELD", holdExpiresAt: null as Date | null }];
     const tx = {
