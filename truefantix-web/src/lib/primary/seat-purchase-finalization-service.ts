@@ -3,7 +3,7 @@ import { PrimaryDomainError } from "./organizer-service";
 
 type HeldSeatFinalizer = {
   finalizeHeldSeats(input: {
-    actorUserId: string; organizerId: string; eventId: string; orderId: string; paymentAttemptId: string;
+    actorUserId: string; organizerId: string; eventId: string; layoutSnapshotId: string; orderId: string; paymentAttemptId: string;
     seatIds: string[]; holdToken: string; requestId: string;
   }): Promise<{ eventId: string; orderId: string; seatIds: string[]; soldCount: number; replayed: boolean }>;
 };
@@ -44,6 +44,7 @@ export class PrimarySeatPurchaseFinalizationService {
       actorUserId: input.actorUserId,
       organizerId: input.organizerId,
       eventId: input.eventId,
+      layoutSnapshotId: input.layoutSnapshotId,
       orderId: input.orderId,
       paymentAttemptId: input.paymentAttemptId,
       seatIds: input.seatIds,

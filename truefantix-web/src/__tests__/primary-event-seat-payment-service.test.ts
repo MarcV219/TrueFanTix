@@ -4,7 +4,7 @@ import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
 import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
 
 const now = new Date("2026-12-12T12:00:00.000Z");
-const input = { actorUserId: "user-1", organizerId: "org-1", eventId: "event-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1", requestId: "request-1" };
+const input = { actorUserId: "user-1", organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1", "seat-2"], holdToken: "hold-1", requestId: "request-1" };
 
 function fixture(changedCount = 2) {
   const tx = { primaryOrder: { findFirst: jest.fn().mockResolvedValue({ id: "order-1" }) }, primaryPaymentAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "payment-1" }) }, primaryOutboxMessage: { findUnique: jest.fn().mockResolvedValue(null) }, primaryEventSeatInventory: { updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
@@ -21,7 +21,7 @@ describe("primary event-seat payment finalization", () => {
     await expect(service.finalizeHeldSeats(input)).resolves.toEqual({ eventId: "event-1", orderId: "order-1", seatIds: ["seat-1", "seat-2"], soldCount: 2, replayed: false });
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
-      where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1", "seat-2"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
       data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
     });
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_SOLD", topic: "primary.event-seat.sold", payload: expect.objectContaining({ orderId: "order-1", seatIds: ["seat-1", "seat-2"] }) }));
@@ -32,7 +32,7 @@ describe("primary event-seat payment finalization", () => {
 
     await expect(service.finalizeHeldSeats(input)).rejects.toThrow("SEAT_HOLD_NOT_PAYABLE");
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
-      where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1", "seat-2"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
       data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
     });
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();

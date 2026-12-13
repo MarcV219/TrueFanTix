@@ -31,7 +31,7 @@ function uniqueSeatIds(seatIds: string[]) {
 export class PrimaryEventSeatPaymentService {
   constructor(private readonly db: SeatPaymentDb, private readonly capability: PrimaryPreflightCapability, private readonly clock: () => Date = () => new Date()) {}
 
-  finalizeHeldSeats(input: { actorUserId: string; organizerId: string; eventId: string; orderId: string; paymentAttemptId: string; seatIds: string[]; holdToken: string; requestId: string }) {
+  finalizeHeldSeats(input: { actorUserId: string; organizerId: string; eventId: string; layoutSnapshotId: string; orderId: string; paymentAttemptId: string; seatIds: string[]; holdToken: string; requestId: string }) {
     uniqueSeatIds(input.seatIds);
     const holdToken = required(input.holdToken, "SEAT_HOLD_TOKEN_REQUIRED");
     const orderId = required(input.orderId, "SEAT_ORDER_REQUIRED");
@@ -51,7 +51,7 @@ export class PrimaryEventSeatPaymentService {
       const payment = await tx.primaryPaymentAttempt.findFirst({ where: { id: paymentAttemptId, orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.actorUserId, status: "SUCCEEDED" }, select: { id: true } });
       if (!payment) throw new PrimaryDomainError("SEAT_PAYMENT_NOT_PAYABLE");
       const sold = await tx.primaryEventSeatInventory.updateMany({
-        where: { eventId: input.eventId, id: { in: input.seatIds }, status: "HELD", holdToken, holdExpiresAt: { gt: now } },
+        where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: input.seatIds }, status: "HELD", holdToken, holdExpiresAt: { gt: now } },
         data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
       });
       if (sold.count !== input.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_NOT_PAYABLE");

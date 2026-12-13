@@ -27,6 +27,7 @@ describe("seat purchase finalization workflow", () => {
     await expect(service.finalize(input)).resolves.toMatchObject({ payment: { soldCount: 2 }, links: [{ eventSeatId: "seat-1", admissionTicketId: "ticket-1" }, { eventSeatId: "seat-2", admissionTicketId: "ticket-2" }] });
 
     expect(holds.finalizeHeldSeats).toHaveBeenCalledWith(expect.objectContaining({ requestId: "purchase-1:seat-finalization" }));
+    expect(holds.finalizeHeldSeats).toHaveBeenCalledWith(expect.objectContaining({ layoutSnapshotId: "snapshot-1" }));
     expect(admissions.issue).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "purchase-1:admission-issuance", orderId: "order-1" }));
     expect(lifecycleLinks.link).toHaveBeenNthCalledWith(1, expect.objectContaining({ eventSeatId: "seat-1", admissionTicketId: "ticket-1", layoutSnapshotId: "snapshot-1", requestId: "purchase-1:seat-admission-link:seat-1" }));
     expect(lifecycleLinks.link).toHaveBeenNthCalledWith(2, expect.objectContaining({ eventSeatId: "seat-2", admissionTicketId: "ticket-2", layoutSnapshotId: "snapshot-1", requestId: "purchase-1:seat-admission-link:seat-2" }));

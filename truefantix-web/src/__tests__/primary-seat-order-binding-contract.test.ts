@@ -10,6 +10,7 @@ const input = {
   actorUserId: "buyer-1",
   organizerId: "organizer-1",
   eventId: "event-1",
+  layoutSnapshotId: "snapshot-1",
   orderId: "order-1",
   paymentAttemptId: "payment-1",
   seatIds: ["seat-1"],
