@@ -13,7 +13,7 @@ type SourceGaZone = { id: string; code: string; capacity: number; status: Source
 type SourceLayout = { sections: Array<{ code: string; rows: Array<{ code: string; seats: SourceSeat[] }>; gaZones: SourceGaZone[] }> };
 type InventoryScope = { organizerId: string; eventId: string; layoutSnapshotId: string; priceTierId?: string };
 
-function copySnapshotConfiguration(configuration: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+export function snapshotVenueLayoutConfiguration(configuration: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
   if (configuration === null) return Prisma.JsonNull;
   return JSON.parse(JSON.stringify(configuration)) as Prisma.InputJsonValue;
 }
@@ -78,7 +78,7 @@ export class PrimaryEventLayoutService {
       }
       const layout = await tx.primaryVenueLayout.findFirst({ where: { id: input.venueLayoutId, organizerId: input.organizerId, status: "PUBLISHED" }, include: { sections: { include: { rows: { include: { seats: true }, orderBy: { sortOrder: "asc" } }, gaZones: true }, orderBy: { sortOrder: "asc" } } } });
       if (!layout) throw new PrimaryAccessError("NOT_FOUND", 404);
-      const snapshot = await tx.primaryEventLayoutSnapshot.create({ data: { organizerId: input.organizerId, eventId: input.eventId, venueLayoutId: layout.id, sourceLayoutName: layout.name, sourceLayoutVersion: layout.version, sourceConfigurationHash: layout.configurationHash, configurationJson: copySnapshotConfiguration(layout.configurationJson) } });
+      const snapshot = await tx.primaryEventLayoutSnapshot.create({ data: { organizerId: input.organizerId, eventId: input.eventId, venueLayoutId: layout.id, sourceLayoutName: layout.name, sourceLayoutVersion: layout.version, sourceConfigurationHash: layout.configurationHash, configurationJson: snapshotVenueLayoutConfiguration(layout.configurationJson) } });
       const ticketType = await tx.primaryTicketType.findFirst({
         where: { organizerId: input.organizerId, eventId: input.eventId, status: "ACTIVE" },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],

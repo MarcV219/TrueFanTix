@@ -103,7 +103,8 @@ describe("primary event layout inventory materialization", () => {
     expect(snapshotData).toMatchObject({ sourceLayoutName: "Small Hall", sourceLayoutVersion: 3, sourceConfigurationHash: "a".repeat(64), configurationJson: sourceConfiguration });
     expect(snapshotData.configurationJson).not.toBe(sourceConfiguration);
     sourceConfiguration.name = "Mutated after bind";
-    expect(snapshotData.configurationJson).toMatchObject({ name: "Small Hall" });
+    sourceConfiguration.sections[0].rows[0].seats[0].code = "MUTATED-A-1";
+    expect(snapshotData.configurationJson).toMatchObject({ name: "Small Hall", sections: [{ code: "ORCH", rows: [{ code: "A", seats: [{ code: "A-1" }] }] }] });
     expect(tx.primaryEventPriceTier.create).toHaveBeenCalledWith({ data: expect.objectContaining({ layoutSnapshotId: "snapshot-1", ticketTypeId: "ticket-type-1", code: "DEFAULT", faceValueMinor: 7500 }) });
     expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueSeatId: "seat-1", seatCode: "A-1", label: "A1", accessibility: true, companionAllowed: true, status: "AVAILABLE", layoutSnapshotId: "snapshot-1", priceTierId: "tier-1" })] });
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueGaZoneId: "zone-1", zoneCode: "GA", capacity: 75, status: "AVAILABLE", layoutSnapshotId: "snapshot-1", priceTierId: "tier-1" })] });
