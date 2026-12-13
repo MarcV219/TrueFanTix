@@ -57,4 +57,15 @@ describe("primary event-seat cancellation", () => {
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
+
+  it("fails closed on a partial conditional cancellation without audit/outbox evidence", async () => {
+    const { tx, service } = fixture([sold("seat-1"), sold("seat-2")], 1);
+
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_CONFLICT");
+
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: "SOLD", admittedAt: null }),
+    }));
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
 });
