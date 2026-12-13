@@ -6,7 +6,20 @@ type OrganizerOption = { id: string; displayName: string; status: string };
 type SeatFlags = { accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean };
 type ReservedSection = { code: string; name: string; kind: "RESERVED_SEATING"; rows: Array<{ code: string; label: string; seats: Array<{ code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean }> }> };
 type GeneralAdmissionSection = { code: string; name: string; kind: "GENERAL_ADMISSION"; gaZone: { code: string; name: string; capacity: number; accessibility: boolean } };
-type LayoutSummary = { id: string; organizerId: string; name: string; version: number; status: "DRAFT" | "PUBLISHED" };
+type LayoutSummary = {
+  id: string;
+  organizerId: string;
+  name: string;
+  version: number;
+  status: "DRAFT" | "PUBLISHED";
+  sections?: Array<{
+    code: string;
+    name: string;
+    kind: "RESERVED_SEATING" | "GENERAL_ADMISSION";
+    rows: Array<{ code: string; label: string; seats: Array<{ code: string; label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean }> }>;
+    gaZones: Array<{ code: string; name: string; capacity: number; accessibility: boolean }>;
+  }>;
+};
 type EventOption = { id: string; title: string };
 type LayoutInput = {
   name: string;
@@ -54,6 +67,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   const [selectedLayoutId, setSelectedLayoutId] = useState("");
   const [bindEventId, setBindEventId] = useState("");
   const [layoutNotice, setLayoutNotice] = useState("");
+  const [layoutLoadState, setLayoutLoadState] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
   const selectedSeatIndex = Number(selectedSeat.slice(1)) - 1;
   const selectedFlags = seatFlags[selectedSeat] ?? defaultSeatFlags(selectedRowIndex, selectedSeatIndex, rows[selectedRowIndex] ?? 0);
@@ -103,12 +117,23 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   }
 
   async function loadLayouts() {
-    const response = await fetch("/api/staging/primary/layouts", { cache: "no-store" });
-    const body = await response.json();
-    if (!response.ok) return setLayoutNotice(body.error ?? "Unable to load layout drafts.");
-    const visible = (body.layouts as LayoutSummary[]).filter((item) => item.organizerId === organizerId);
-    setLayouts(visible);
-    setLayoutNotice(`${visible.length} layout(s) loaded.`);
+    setLayoutLoadState("loading");
+    setLayoutNotice("");
+    try {
+      const response = await fetch("/api/staging/primary/layouts", { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) {
+        setLayoutLoadState("error");
+        return setLayoutNotice(body.error ?? "Unable to load layout drafts.");
+      }
+      const visible = (body.layouts as LayoutSummary[]).filter((item) => item.organizerId === organizerId);
+      setLayouts(visible);
+      setLayoutLoadState(visible.length === 0 ? "empty" : "ready");
+      setLayoutNotice(`${visible.length} layout(s) loaded.`);
+    } catch {
+      setLayoutLoadState("error");
+      setLayoutNotice("Unable to load layout drafts.");
+    }
   }
 
   async function updateLayout(action: "publish" | "bind") {
@@ -196,7 +221,22 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
           <label className="text-sm">Event to bind<select className={`${inputClass} mt-1`} value={bindEventId} onChange={(event) => setBindEventId(event.target.value)}><option value="">Choose…</option>{events.map((event) => <option key={event.id} value={event.id}>{event.title}</option>)}</select></label>
         </div>
         <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondaryButtonClass} disabled={busy || !organizerId} onClick={() => void loadLayouts()}>Load layout drafts</button><button type="button" className={secondaryButtonClass} disabled={busy || !selectedLayoutId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "DRAFT"} onClick={() => void updateLayout("publish")}>Publish layout</button><button type="button" className={buttonClass} disabled={busy || !selectedLayoutId || !bindEventId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "PUBLISHED"} onClick={() => void updateLayout("bind")}>Bind layout to event</button></div>
-        {layoutNotice && <p role="status" className="mt-2 text-xs text-slate-600">{layoutNotice}</p>}
+        {layoutLoadState === "loading" && <p role="status" className="mt-2 text-xs text-slate-600">Loading organizer layouts…</p>}
+        {layoutLoadState === "empty" && <p role="status" className="mt-2 text-xs text-slate-600">No versioned layouts found for this organizer.</p>}
+        {layoutLoadState === "error" && <p role="alert" className="mt-2 text-xs text-rose-700">{layoutNotice}</p>}
+        {layoutLoadState !== "error" && layoutLoadState !== "empty" && layoutLoadState !== "loading" && layoutNotice && <p role="status" className="mt-2 text-xs text-slate-600">{layoutNotice}</p>}
+        {layoutLoadState === "ready" && <div className="mt-4 space-y-3" aria-label="Loaded venue layout charts">
+          {layouts.map((item) => <article key={item.id} className="rounded-lg border border-slate-200 bg-white p-3" aria-label={`${item.name} version ${item.version} layout`}>
+            <div className="flex flex-wrap items-baseline justify-between gap-2"><h4 className="text-sm font-semibold">{item.name} · v{item.version}</h4><span className="text-xs font-medium text-slate-600">{item.status}</span></div>
+            <div className="mt-2 space-y-2 text-xs text-slate-700">
+              {(item.sections ?? []).map((section) => <section key={section.code} aria-label={`${section.name} section`}>
+                <p className="font-semibold">{section.name} · {section.kind === "RESERVED_SEATING" ? "Reserved seating" : "General admission"}</p>
+                {section.rows.map((row) => <p key={row.code} className="mt-1">Row {row.label}: {row.seats.map((seat) => seat.label).join(", ") || "No seats"}</p>)}
+                {section.gaZones.map((zone) => <p key={zone.code} className="mt-1">{zone.name}: {zone.capacity} capacity{zone.accessibility ? " · accessible" : ""}</p>)}
+              </section>)}
+            </div>
+          </article>)}
+        </div>}
       </section>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={secondaryButtonClass} disabled={busy || rows.length >= 26} onClick={() => setRows((current) => [...current, 8])}>Add row</button>

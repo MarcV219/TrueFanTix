@@ -130,7 +130,7 @@ describe("venue layout editor", () => {
     fetchMock.mockRestore();
   });
 
-  it("renders the isolated layouts API error as a status message", async () => {
+  it("renders the isolated layouts API error as an alert", async () => {
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: false, json: async () => ({ error: "STAGING_LAYOUTS_UNAVAILABLE" }) } as Response);
     const user = userEvent.setup();
     render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
@@ -138,7 +138,42 @@ describe("venue layout editor", () => {
     await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
     await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
 
-    expect(screen.getByRole("status")).toHaveTextContent("STAGING_LAYOUTS_UNAVAILABLE");
+    expect(screen.getByRole("alert")).toHaveTextContent("STAGING_LAYOUTS_UNAVAILABLE");
+    fetchMock.mockRestore();
+  });
+
+  it("renders the selected organizer's versioned reserved and GA chart after loading", async () => {
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ layouts: [{
+      id: "layout-1", organizerId: "org-1", name: "Versioned Hall", version: 3, status: "PUBLISHED",
+      sections: [
+        { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", label: "Row A", seats: [{ code: "1", label: "A1", accessibility: true, companionAllowed: false, isAisle: true, obstructedView: false }, { code: "2", label: "A2", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false }] }], gaZones: [] },
+        { code: "LAWN", name: "Festival lawn", kind: "GENERAL_ADMISSION", rows: [], gaZones: [{ code: "LAWN", name: "Festival lawn", capacity: 250, accessibility: true }] },
+      ],
+    }] }) } as Response);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
+
+    expect(screen.getByLabelText("Loaded venue layout charts")).toBeInTheDocument();
+    expect(screen.getByLabelText("Versioned Hall version 3 layout")).toHaveTextContent("PUBLISHED");
+    expect(screen.getByLabelText("Orchestra section")).toHaveTextContent("Row Row A: A1, A2");
+    expect(screen.getByLabelText("Festival lawn section")).toHaveTextContent("Festival lawn: 250 capacity · accessible");
+    fetchMock.mockRestore();
+  });
+
+  it("renders loading and empty states for an organizer with no versioned layouts", async () => {
+    let resolveFetch: ((value: Response) => void) | undefined;
+    const fetchMock = jest.spyOn(global, "fetch").mockImplementation(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading organizer layouts…");
+    resolveFetch?.({ ok: true, json: async () => ({ layouts: [] }) } as Response);
+    expect(await screen.findByText("No versioned layouts found for this organizer.")).toBeInTheDocument();
     fetchMock.mockRestore();
   });
 });
