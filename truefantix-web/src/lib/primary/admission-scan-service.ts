@@ -4,6 +4,7 @@ import { recordPrimaryAuditAndOutbox } from "./audit-outbox";
 import type { PrimaryPreflightCapability } from "./config";
 import { PrimaryAdmissionService } from "./admission-service";
 import { PrimaryDomainError } from "./organizer-service";
+import { PrimaryEventSeatAdmissionService } from "./seat-admission-service";
 
 type Tx = Prisma.TransactionClient;
 type Db = { $transaction<T>(fn: (tx: Tx) => Promise<T>, options?: { isolationLevel?: Prisma.TransactionIsolationLevel }): Promise<T> };
@@ -68,6 +69,13 @@ export class PrimaryAdmissionScanService {
 
           const updated = await tx.primaryAdmissionTicket.update({ where: { id: ticket.id }, data: { status: "CHECKED_IN" } });
           const scan = await this.evidence(tx, input, "ACCEPTED", requestId, commandDigest, deviceId, ticket.id, credential.id);
+          const seatLink = await tx.primaryEventSeatLifecycleLink.findUnique({ where: { admissionTicketId: ticket.id }, select: { eventSeatId: true } });
+          if (seatLink) {
+            const transactionBoundDb = { $transaction: <T>(callback: (nested: Tx) => Promise<T>) => callback(tx) };
+            await new PrimaryEventSeatAdmissionService(transactionBoundDb as never, this.capability, this.clock).admitSoldSeats({
+              actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, seatIds: [seatLink.eventSeatId], requestId: `${requestId}:event-seat`,
+            });
+          }
           await recordPrimaryAuditAndOutbox(this.capability, tx, {
             organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, actorType: "USER",
             action: "ADMISSION_CHECKED_IN", targetType: "PrimaryAdmissionTicket", targetId: ticket.id,
