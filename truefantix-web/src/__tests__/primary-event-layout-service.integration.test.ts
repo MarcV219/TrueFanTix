@@ -321,7 +321,7 @@ if (!databaseUrl) {
       expect(results.slice(1).filter((result) => result.status === "fulfilled")).toHaveLength(1);
       expect(results.slice(1).filter((result) => result.status === "rejected")).toHaveLength(1);
       await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: expiredSeat.id }, select: { status: true, holdToken: true, version: true } }))
-        .resolves.toEqual({ status: "HELD", holdToken: `replacement-${runId}`, version: 1 });
+        .resolves.toEqual({ status: "HELD", holdToken: `replacement-${runId}`, version: 2 });
       await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: soldSeat.id }, select: { status: true, cancellationKey: true } }))
         .resolves.toMatchObject({ status: "CANCELLED", cancellationKey: expect.stringMatching(new RegExp(`^cancel-[ab]-${runId}$`)) });
       expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-seat.cancelled" } })).toBe(1);

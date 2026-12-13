@@ -184,12 +184,13 @@ else describe("primary refund persistence PostgreSQL integration", () => {
       PRIMARY_TICKETING_ENABLED: process.env.PRIMARY_TICKETING_ENABLED,
       PRIMARY_TICKETING_ENVIRONMENT_ID: process.env.PRIMARY_TICKETING_ENVIRONMENT_ID,
       PRIMARY_TICKETING_DEPLOYMENT_ID: process.env.PRIMARY_TICKETING_DEPLOYMENT_ID,
+      PRIMARY_TICKETING_DATABASE_URL: process.env.PRIMARY_TICKETING_DATABASE_URL,
       VERCEL_ENV: process.env.VERCEL_ENV,
       PRIMARY_STRIPE_SECRET_KEY: process.env.PRIMARY_STRIPE_SECRET_KEY,
       PRIMARY_STRIPE_WEBHOOK_SECRET: process.env.PRIMARY_STRIPE_WEBHOOK_SECRET,
     };
     Object.assign(process.env, {
-      PRIMARY_TICKETING_ENABLED: "true", PRIMARY_TICKETING_ENVIRONMENT_ID: "isolated-preview", PRIMARY_TICKETING_DEPLOYMENT_ID: "isolated-preview", VERCEL_ENV: "preview",
+      PRIMARY_TICKETING_ENABLED: "true", PRIMARY_TICKETING_ENVIRONMENT_ID: "isolated-preview", PRIMARY_TICKETING_DEPLOYMENT_ID: "isolated-preview", PRIMARY_TICKETING_DATABASE_URL: databaseUrl, VERCEL_ENV: "preview",
       PRIMARY_STRIPE_SECRET_KEY: "sk_test_local_refund_reconciliation", PRIMARY_STRIPE_WEBHOOK_SECRET: "whsec_local_refund_reconciliation",
     });
     let appPrisma: import("@prisma/client").PrismaClient | undefined;

@@ -62,7 +62,7 @@ if (!databaseUrl) describe.skip("primary staging session PostgreSQL integration"
     process.env = originalEnv;
   });
 
-  it("atomically replaces every managed staging bearer with one access-token session", async () => {
+  it("creates an access-token session without revoking another managed browser", async () => {
     const admin = await ensurePrimaryStagingPersona("admin", db);
     const organizer = await ensurePrimaryStagingPersona("organizer", db);
     const buyer = await db.user.upsert({
@@ -134,9 +134,14 @@ if (!databaseUrl) describe.skip("primary staging session PostgreSQL integration"
     const managedSessions = await db.session.findMany({
       where: { userId: { in: [admin.id, organizer.id, buyer.id, driftedManaged.id] } },
     });
-    expect(managedSessions).toHaveLength(1);
-    expect(managedSessions[0]).toMatchObject({ userId: admin.id });
-    expect(managedSessions[0].tokenHash).not.toMatch(/^stale-staging-session-/);
+    expect(managedSessions).toHaveLength(5);
+    expect(managedSessions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ userId: admin.id, tokenHash: `stale-staging-session-a-${uniqueSuffix}` }),
+      expect.objectContaining({ userId: organizer.id, tokenHash: `stale-staging-session-b-${uniqueSuffix}` }),
+      expect.objectContaining({ userId: buyer.id, tokenHash: `stale-staging-session-c-${uniqueSuffix}` }),
+      expect.objectContaining({ userId: driftedManaged.id, tokenHash: `stale-staging-session-d-${uniqueSuffix}` }),
+      expect.objectContaining({ userId: admin.id, tokenHash: expect.not.stringMatching(/^stale-staging-session-/) }),
+    ]));
     await expect(db.session.count({ where: { userId: ordinary.id } })).resolves.toBe(1);
     expect(mockedCookieSet).toHaveBeenCalledWith(
       "tft_session",

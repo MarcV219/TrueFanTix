@@ -45,11 +45,18 @@ if (!databaseUrl) {
       const order = await db.primaryOrder.create({ data: {
         organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: buyer.id, reservationId: reservation.id,
         status: "PAID", currency: "CAD", faceValueSubtotalMinor: 2500, grossTotalMinor: 2500,
-        createIdempotencyKey: `transfer-order-${suffix}-${runId}`, paidAt: now,
+        createIdempotencyKey: `transfer-order-${suffix}-${runId}`, prepareIdempotencyKey: `transfer-prepare-${suffix}-${runId}`,
+        prepareReconciliationDelayMs: 60_000, paymentProcessingAt: now, paidAt: now,
       } });
       const line = await db.primaryOrderLine.create({ data: {
         orderId: order.id, ticketTypeId: scope.ticketType.id, reservationId: reservation.id, quantity: 1,
         ticketTypeNameSnapshot: "Transfer admission", unitFaceValueMinor: 2500, faceValueSubtotalMinor: 2500, currency: "CAD",
+      } });
+      await db.primaryPaymentAttempt.create({ data: {
+        organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: buyer.id, reservationId: reservation.id,
+        orderId: order.id, status: "SUCCEEDED", expectedAmountMinor: 2500, currency: "CAD",
+        createIdempotencyKey: `transfer-payment-${suffix}-${runId}`, providerIntentId: `pi_transfer_${suffix}_${runId}`,
+        providerCreatedAt: now, terminalAt: now,
       } });
       const ticket = await db.primaryAdmissionTicket.create({ data: {
         organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: buyer.id, reservationId: reservation.id,
@@ -123,7 +130,7 @@ if (!databaseUrl) {
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
       expect(await db.primaryEventSeatTransferHistory.count({ where: { eventSeatId: scope.seat.id } })).toBe(1);
-      expect(await db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: scope.seat.id }, select: { version: true } })).resolves.toEqual({ version: 1 });
+      expect(await db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: scope.seat.id }, select: { version: true } })).toEqual({ version: 1 });
     });
   });
 }
