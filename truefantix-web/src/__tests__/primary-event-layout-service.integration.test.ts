@@ -111,6 +111,14 @@ if (!databaseUrl) {
       expect(await db.primaryInventoryReservation.count({ where: { eventId: scope.event.id } })).toBe(0);
       expect(await db.primaryAuditEvent.count({ where: { eventId: scope.event.id, action: "EVENT_LAYOUT_BOUND" } })).toBe(1);
       expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-layout.bound" } })).toBe(1);
+      await expect(db.primaryEventLayoutSnapshot.findUniqueOrThrow({ where: { id: result.snapshot.id }, select: {
+        sourceLayoutName: true, sourceLayoutVersion: true, sourceConfigurationHash: true, configurationJson: true,
+      } })).resolves.toEqual({
+        sourceLayoutName: `Copy ${runId}`,
+        sourceLayoutVersion: 1,
+        sourceConfigurationHash: `Copy ${runId}`.padEnd(64, "0").slice(0, 64),
+        configurationJson: { version: 1, name: `Copy ${runId}` },
+      });
       await expect(db.primaryEventLayoutSnapshot.update({ where: { id: result.snapshot.id }, data: { sourceLayoutName: "mutated" } })).rejects.toThrow(/immutable/i);
     });
 
