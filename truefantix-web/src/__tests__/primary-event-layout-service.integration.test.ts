@@ -18,8 +18,6 @@ if (!databaseUrl) {
   });
 } else {
   describe("primary event-layout PostgreSQL integration", () => {
-    const pool = new Pool({ connectionString: databaseUrl });
-    const db = new PrismaClient({ adapter: new PrismaPg(pool) });
     const capability = requirePrimaryPreflight({
       NODE_ENV: "test",
       PRIMARY_TICKETING_ENABLED: "true",
@@ -28,6 +26,8 @@ if (!databaseUrl) {
       PRIMARY_TICKETING_DATABASE_URL: databaseUrl,
       DATABASE_URL: databaseUrl,
     } as NodeJS.ProcessEnv);
+    const pool = new Pool({ connectionString: databaseUrl });
+    const db = new PrismaClient({ adapter: new PrismaPg(pool) });
     const service = new PrimaryEventLayoutService(db, capability);
     const venueService = new PrimaryVenueLayoutService(db, capability);
     const runId = `${process.pid}-${Date.now()}`;

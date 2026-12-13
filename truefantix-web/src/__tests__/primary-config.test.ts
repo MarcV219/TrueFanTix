@@ -40,6 +40,14 @@ describe("primary ticketing environment preflight", () => {
     })).toMatchObject({ ready: true, environmentId: "isolated-preview" });
   });
 
+  it.each(["file:./primary_ticketing_test.db", "https://example.test/primary_ticketing_test"])("rejects a non-PostgreSQL integration URL before a client can be created", (databaseUrl) => {
+    expect(getPrimaryPreflight({
+      ...isolatedEnv,
+      DATABASE_URL: databaseUrl,
+      PRIMARY_TICKETING_DATABASE_URL: databaseUrl,
+    })).toMatchObject({ enabled: true, ready: false, reason: "POSTGRESQL_REQUIRED" });
+  });
+
   it.each([
     [{ ...isolatedEnv, NODE_ENV: "production", VERCEL_ENV: "production" }, "LIVE_PRODUCTION_FORBIDDEN"],
     [{ ...isolatedEnv, PRIMARY_TICKETING_DEPLOYMENT_ID: "live-production" }, "LIVE_PRODUCTION_FORBIDDEN"],
