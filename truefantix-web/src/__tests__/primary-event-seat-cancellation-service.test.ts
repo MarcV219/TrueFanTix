@@ -26,7 +26,7 @@ describe("primary event-seat cancellation", () => {
     expect(authorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({ allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], allowPlatformAdmin: false }));
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
       where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "SOLD", admittedAt: null },
-      data: { status: "CANCELLED", cancellationKey: "cancel-1", cancelledAt: now },
+      data: { status: "CANCELLED", cancellationKey: "cancel-1", cancelledAt: now, version: { increment: 1 } },
     });
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_CANCELLED", payload: expect.objectContaining({ refundId: "refund-1" }) }));
   });

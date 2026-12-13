@@ -39,7 +39,7 @@ export class PrimaryEventSeatCancellationService {
       }
       const cancelled = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, id: { in: input.seatIds }, status: "SOLD", admittedAt: null },
-        data: { status: "CANCELLED", cancellationKey, cancelledAt },
+        data: { status: "CANCELLED", cancellationKey, cancelledAt, version: { increment: 1 } },
       });
       if (cancelled.count !== input.seatIds.length) throw new PrimaryDomainError("SEAT_CANCELLATION_CONFLICT");
       await recordPrimaryAuditAndOutbox(this.capability, tx as never, {
