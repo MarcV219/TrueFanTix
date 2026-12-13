@@ -36,8 +36,9 @@ export class PrimaryEventSeatPaymentService {
     const holdToken = required(input.holdToken, "SEAT_HOLD_TOKEN_REQUIRED");
     const orderId = required(input.orderId, "SEAT_ORDER_REQUIRED");
     const paymentAttemptId = required(input.paymentAttemptId, "SEAT_PAYMENT_ATTEMPT_REQUIRED");
+    const requestId = required(input.requestId, "SEAT_FINALIZATION_REQUEST_REQUIRED");
     const now = this.clock();
-    const idempotencyKey = `${input.requestId}:event-seats-sold`;
+    const idempotencyKey = `${requestId}:event-seats-sold`;
 
     return this.db.$transaction(async (tx) => {
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
@@ -64,7 +65,7 @@ export class PrimaryEventSeatPaymentService {
         targetType: "PrimaryEventSeatInventory",
         targetId: `${input.eventId}:${holdToken}`,
         after: { eventId: input.eventId, organizerId: input.organizerId, status: "SOLD", quantity: input.seatIds.length },
-        requestId: input.requestId,
+        requestId,
         topic: "primary.event-seat.sold",
         payload: { organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, orderId, paymentAttemptId, seatIds: input.seatIds, holdToken },
         idempotencyKey,

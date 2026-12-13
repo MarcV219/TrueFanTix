@@ -45,6 +45,13 @@ describe("primary event-seat payment finalization", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects a blank finalization request ID without starting a transaction", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.finalizeHeldSeats({ ...input, requestId: "  " })).toThrow("SEAT_FINALIZATION_REQUEST_REQUIRED");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("fails closed before inventory mutation when the paid order or successful payment is outside the buyer scope", async () => {
     const { tx, service } = fixture();
     tx.primaryPaymentAttempt.findFirst.mockResolvedValue(null);
