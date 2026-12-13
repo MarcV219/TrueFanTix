@@ -179,4 +179,32 @@ describe("event seat hold contract", () => {
       data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
     });
   });
+
+  it("releases expired holds once and makes a replay idempotent", async () => {
+    const inventory = [{
+      ...seat("expired-seat", { status: "HELD" as const }),
+      holdToken: "expired-token",
+      holdExpiresAt: new Date("2026-12-12T11:59:00.000Z"),
+    }];
+    const tx = {
+      primaryEventSeatInventory: {
+        updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: { eventId: string; status: string; holdExpiresAt: { lte: Date } }; data: object }) => {
+          const expired = inventory.filter((item) => item.eventId === where.eventId
+            && item.status === where.status
+            && item.holdExpiresAt !== null
+            && item.holdExpiresAt <= where.holdExpiresAt.lte);
+          expired.forEach((item) => Object.assign(item, data));
+          return { count: expired.length };
+        }),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    await expect(service.releaseExpired({ eventId: "event-1" })).resolves.toEqual({ releasedCount: 1 });
+    await expect(service.releaseExpired({ eventId: "event-1" })).resolves.toEqual({ releasedCount: 0 });
+
+    expect(inventory[0]).toMatchObject({ status: "AVAILABLE", holdToken: null, holdExpiresAt: null });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(2);
+  });
 });
