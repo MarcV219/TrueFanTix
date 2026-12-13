@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
+import { PrimaryEventSeatHoldService } from "@/lib/primary/seat-hold-service";
 import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 
 const databaseUrl = process.env.PRIMARY_INTEGRATION_DATABASE_URL;
@@ -168,6 +169,31 @@ if (!databaseUrl) {
 
       const bound = await service.bindAndMaterialize({ actor, organizerId: scope.organizer.id, eventId: scope.event.id, venueLayoutId: draft.id, requestId: `workflow-bind-${runId}` });
       expect(bound).toMatchObject({ replayed: false, seatCount: 2, gaZoneCount: 1 });
+    });
+
+    it("allows exactly one serializable exact-seat hold to commit for the same materialized seat", async () => {
+      const scope = await seedScope("hold-race");
+      const layout = await seedLayout(scope.organizer.id, `Hold race ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `layout-hold-race-${runId}`,
+      });
+      const eventSeat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "AVAILABLE" },
+        select: { id: true },
+      });
+      const holds = new PrimaryEventSeatHoldService(db as never);
+      const expiresAt = new Date(Date.now() + 60_000);
+
+      const results = await Promise.allSettled([
+        holds.createExactHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, seatIds: [eventSeat.id], holdToken: `race-a-${runId}`, expiresAt }),
+        holds.createExactHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, seatIds: [eventSeat.id], holdToken: `race-b-${runId}`, expiresAt }),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: eventSeat.id }, select: { status: true, holdToken: true, version: true } }))
+        .resolves.toMatchObject({ status: "HELD", holdToken: expect.stringMatching(new RegExp(`^race-[ab]-${runId}$`)), version: 1 });
     });
   });
 }
