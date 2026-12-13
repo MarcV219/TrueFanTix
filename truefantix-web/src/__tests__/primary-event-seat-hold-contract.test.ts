@@ -176,7 +176,7 @@ describe("event seat hold contract", () => {
 
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, {
       where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
-      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
   });
 
@@ -188,12 +188,12 @@ describe("event seat hold contract", () => {
     }];
     const tx = {
       primaryEventSeatInventory: {
-        updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: { eventId: string; status: string; holdExpiresAt: { lte: Date } }; data: object }) => {
+        updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: { eventId: string; status: string; holdExpiresAt: { lte: Date } }; data: { status: string; holdToken: null; holdExpiresAt: null; version?: { increment: number } } }) => {
           const expired = inventory.filter((item) => item.eventId === where.eventId
             && item.status === where.status
             && item.holdExpiresAt !== null
             && item.holdExpiresAt <= where.holdExpiresAt.lte);
-          expired.forEach((item) => Object.assign(item, data));
+          expired.forEach((item) => Object.assign(item, data, data.version?.increment ? { version: item.version + data.version.increment } : {}));
           return { count: expired.length };
         }),
       },
@@ -204,7 +204,7 @@ describe("event seat hold contract", () => {
     await expect(service.releaseExpired({ eventId: "event-1" })).resolves.toEqual({ releasedCount: 1 });
     await expect(service.releaseExpired({ eventId: "event-1" })).resolves.toEqual({ releasedCount: 0 });
 
-    expect(inventory[0]).toMatchObject({ status: "AVAILABLE", holdToken: null, holdExpiresAt: null });
+    expect(inventory[0]).toMatchObject({ status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: 1 });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(2);
   });
 });

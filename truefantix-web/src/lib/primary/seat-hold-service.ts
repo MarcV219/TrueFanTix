@@ -30,7 +30,7 @@ export class PrimaryEventSeatHoldService {
   private reclaimExpiredInTransaction(tx: SeatHoldTx, eventId: string, now: Date) {
     return tx.primaryEventSeatInventory.updateMany({
       where: { eventId, status: "HELD", holdExpiresAt: { lte: now } },
-      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
   }
 

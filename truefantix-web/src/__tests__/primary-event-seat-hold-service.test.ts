@@ -39,7 +39,7 @@ describe("primary event exact-seat holds", () => {
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
       where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
-      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
   });
 
@@ -95,7 +95,7 @@ describe("primary event exact-seat holds", () => {
     await expect(service.releaseExpired({ eventId: "event-1" })).resolves.toEqual({ releasedCount: 2 });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
       where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
-      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
   });
 
@@ -122,7 +122,7 @@ describe("primary event exact-seat holds", () => {
       .resolves.toMatchObject({ seatIds: ["seat-1"] });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, {
       where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
-      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
     expect(inventory[0]).toMatchObject({ status: "HELD", holdToken: "reclaimed", holdExpiresAt: expiresAt });
   });
@@ -152,7 +152,7 @@ describe("primary event exact-seat holds", () => {
       .resolves.toMatchObject({ seatIds: ["seat-1"] });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, {
       where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
-      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null },
+      data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
     expect(inventory.find((item) => item.id === "seat-1")).toMatchObject({ status: "HELD", holdToken: "best-reclaimed", holdExpiresAt: expiresAt });
   });
