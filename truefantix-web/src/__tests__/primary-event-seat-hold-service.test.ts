@@ -18,6 +18,18 @@ function fixture(inventory: ReturnType<typeof seat>[], changedCount = inventory.
 }
 
 describe("primary event exact-seat holds", () => {
+  it("rejects invalid hold inputs before opening a transaction", () => {
+    const { db, service } = fixture([seat("seat-1")]);
+
+    expect(() => service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: " ", expiresAt }))
+      .toThrow("SEAT_HOLD_TOKEN_REQUIRED");
+    expect(() => service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "hold-1", expiresAt: now }))
+      .toThrow("SEAT_HOLD_EXPIRY_REQUIRED");
+    expect(() => service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 0, holdToken: "hold-1", expiresAt }))
+      .toThrow("INVALID_SEAT_QUANTITY");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("holds every requested available seat in one serializable conditional write", async () => {
     const { tx, db, service } = fixture([seat("seat-1"), seat("seat-2")]);
 

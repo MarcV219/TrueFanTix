@@ -17,6 +17,10 @@ const holdToken = (value: string) => {
   if (!normalized) throw new PrimaryDomainError("SEAT_HOLD_TOKEN_REQUIRED");
   return normalized;
 };
+const holdQuantity = (value: number) => {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new PrimaryDomainError("INVALID_SEAT_QUANTITY");
+  return value;
+};
 const versionedAvailable = (selected: readonly ReservableEventSeat[]) => selected.map(({ id, version }) => ({ id, version }));
 
 /**
@@ -58,6 +62,7 @@ export class PrimaryEventSeatHoldService {
 
   createBestAvailableHold(input: { eventId: string; layoutSnapshotId: string; quantity: number; holdToken: string; expiresAt: Date }) {
     const token = holdToken(input.holdToken);
+    const quantity = holdQuantity(input.quantity);
     const now = this.clock();
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
@@ -67,7 +72,7 @@ export class PrimaryEventSeatHoldService {
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, status: "AVAILABLE" },
         select: { id: true, eventId: true, layoutSnapshotId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true, version: true },
       });
-      const selected = selectBestAvailableSeats(inventory, input.eventId, input.quantity, input.layoutSnapshotId);
+      const selected = selectBestAvailableSeats(inventory, input.eventId, quantity, input.layoutSnapshotId);
       const plan = buildSeatHoldPlan(input.eventId, selected);
       const changed = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, status: "AVAILABLE", OR: versionedAvailable(selected) },
