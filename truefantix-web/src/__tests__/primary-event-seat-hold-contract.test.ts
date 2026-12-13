@@ -13,6 +13,7 @@ function seat(id: string, overrides: Record<string, unknown> = {}) {
     seatCode: id,
     status: "AVAILABLE" as const,
     updatedAt: now,
+    version: 0,
     ...overrides,
   };
 }
@@ -45,8 +46,8 @@ describe("event seat hold contract", () => {
       where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-2", "seat-1"] } },
     }));
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith({
-      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-2", updatedAt: now }, { id: "seat-1", updatedAt: now }] },
-      data: { status: "HELD", holdToken: "exact-1", holdExpiresAt: expiresAt },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-2", version: 0 }, { id: "seat-1", version: 0 }] },
+      data: { status: "HELD", holdToken: "exact-1", holdExpiresAt: expiresAt, version: { increment: 1 } },
     });
   });
 
@@ -81,7 +82,7 @@ describe("event seat hold contract", () => {
     })).resolves.toMatchObject({ seatIds: ["seat-1", "seat-2"] });
 
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-1", updatedAt: now }, { id: "seat-2", updatedAt: now }] },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-1", version: 0 }, { id: "seat-2", version: 0 }] },
     }));
   });
 
@@ -97,11 +98,11 @@ describe("event seat hold contract", () => {
     }));
   });
 
-  it("rejects a stale observed updatedAt version without holding any seat", async () => {
+  it("rejects a stale observed seat version without holding any seat", async () => {
     const stale = new Date("2026-12-12T12:00:01.000Z");
     const { tx, service } = fixture([seat("seat-1", { updatedAt: stale })], 0);
     await expect(service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "stale-1", expiresAt })).rejects.toThrow("SEAT_HOLD_CONFLICT");
-    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: [{ id: "seat-1", updatedAt: stale }] }) }));
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: [{ id: "seat-1", version: 0 }] }) }));
   });
 
   it("allows only one concurrent exact claim to win for the same seat and snapshot", async () => {

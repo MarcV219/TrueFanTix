@@ -3,7 +3,7 @@ import { PrimaryEventSeatHoldService } from "@/lib/primary/seat-hold-service";
 const now = new Date("2026-12-12T12:00:00.000Z");
 const expiresAt = new Date("2026-12-12T12:10:00.000Z");
 const seat = (id: string, status: "AVAILABLE" | "HELD" = "AVAILABLE") => ({
-  id, eventId: "event-1", layoutSnapshotId: "snapshot-1", sectionCode: "ORCH", rowCode: "A", seatCode: id, status, updatedAt: now,
+  id, eventId: "event-1", layoutSnapshotId: "snapshot-1", sectionCode: "ORCH", rowCode: "A", seatCode: id, status, updatedAt: now, version: 0,
 });
 
 function fixture(inventory: ReturnType<typeof seat>[], changedCount = inventory.length) {
@@ -26,8 +26,8 @@ describe("primary event exact-seat holds", () => {
 
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith({
-      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1", "seat-2"] }, status: "AVAILABLE" },
-      data: { status: "HELD", holdToken: "hold-1", holdExpiresAt: expiresAt },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-1", version: 0 }, { id: "seat-2", version: 0 }] },
+      data: { status: "HELD", holdToken: "hold-1", holdExpiresAt: expiresAt, version: { increment: 1 } },
     });
   });
 
@@ -57,8 +57,8 @@ describe("primary event exact-seat holds", () => {
     await expect(service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 1, holdToken: "best-1", expiresAt }))
       .resolves.toMatchObject({ holdToken: "best-1", seatIds: ["seat-1"] });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1"] }, status: "AVAILABLE" },
-      data: { status: "HELD", holdToken: "best-1", holdExpiresAt: expiresAt },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-1", version: 0 }] },
+      data: { status: "HELD", holdToken: "best-1", holdExpiresAt: expiresAt, version: { increment: 1 } },
     }));
   });
 
@@ -69,7 +69,7 @@ describe("primary event exact-seat holds", () => {
         findMany: jest.fn().mockImplementation(async () => inventory.map((item) => ({ ...item }))),
         updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
           const eligible = inventory.filter((item) => item.eventId === where.eventId
-            && (!where.id || where.id.in.includes(item.id))
+            && (!where.id ? (!where.OR || where.OR.some((candidate: { id: string; version: number }) => candidate.id === item.id && candidate.version === item.version)) : where.id.in.includes(item.id))
             && item.status === where.status);
           eligible.forEach((item) => { item.status = data.status; });
           return { count: eligible.length };
@@ -108,9 +108,9 @@ describe("primary event exact-seat holds", () => {
         updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
           const eligible = inventory.filter((item) => item.eventId === where.eventId
             && (where.status !== undefined ? item.status === where.status : true)
-            && (!where.id || where.id.in.includes(item.id))
+            && (!where.id ? (!where.OR || where.OR.some((candidate: { id: string; version: number }) => candidate.id === item.id && candidate.version === item.version)) : where.id.in.includes(item.id))
             && (!where.holdExpiresAt || (item.holdExpiresAt && item.holdExpiresAt <= where.holdExpiresAt.lte)));
-          eligible.forEach((item) => Object.assign(item, data));
+          eligible.forEach((item) => Object.assign(item, data, data.version?.increment ? { version: item.version + data.version.increment } : {}));
           return { count: eligible.length };
         }),
       },
@@ -138,9 +138,9 @@ describe("primary event exact-seat holds", () => {
         updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
           const eligible = inventory.filter((item) => item.eventId === where.eventId
             && item.status === where.status
-            && (!where.id || where.id.in.includes(item.id))
+            && (!where.id ? (!where.OR || where.OR.some((candidate: { id: string; version: number }) => candidate.id === item.id && candidate.version === item.version)) : where.id.in.includes(item.id))
             && (!where.holdExpiresAt || (item.holdExpiresAt && item.holdExpiresAt <= where.holdExpiresAt.lte)));
-          eligible.forEach((item) => Object.assign(item, data));
+          eligible.forEach((item) => Object.assign(item, data, data.version?.increment ? { version: item.version + data.version.increment } : {}));
           return { count: eligible.length };
         }),
       },

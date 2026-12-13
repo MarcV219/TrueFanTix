@@ -7,7 +7,7 @@ import {
 
 const at = new Date("2026-12-12T00:00:00.000Z");
 const seat = (id: string, seatCode: string, status: ReservableEventSeat["status"] = "AVAILABLE", eventId = "event-1"): ReservableEventSeat => ({
-  id, eventId, layoutSnapshotId: "snapshot-1", sectionCode: "ORCH", rowCode: "A", seatCode, status, updatedAt: at,
+  id, eventId, layoutSnapshotId: "snapshot-1", sectionCode: "ORCH", rowCode: "A", seatCode, status, updatedAt: at, version: 0,
 });
 
 describe("primary reserved-seat selection", () => {

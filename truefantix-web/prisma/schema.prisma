@@ -865,6 +865,7 @@ model PrimaryEventSeatInventory {
   killedAt         DateTime?
   createdAt        DateTime               @default(now())
   updatedAt        DateTime               @updatedAt
+  version          Int                    @default(0)
 
   event     PrimaryEvent               @relation(fields: [eventId, organizerId], references: [id, organizerId], onDelete: Restrict)
   snapshot  PrimaryEventLayoutSnapshot @relation(fields: [layoutSnapshotId, organizerId, eventId], references: [id, organizerId, eventId], onDelete: Restrict)

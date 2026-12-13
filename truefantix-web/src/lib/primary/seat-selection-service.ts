@@ -9,6 +9,7 @@ export type ReservableEventSeat = {
   seatCode: string;
   status: "AVAILABLE" | "HELD" | "SOLD" | "BLOCKED" | "PRODUCTION_KILLED";
   updatedAt: Date;
+  version: number;
 };
 
 export type SeatHoldPlan = {
