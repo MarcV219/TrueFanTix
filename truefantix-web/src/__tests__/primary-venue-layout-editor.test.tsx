@@ -163,6 +163,29 @@ describe("venue layout editor", () => {
     fetchMock.mockRestore();
   });
 
+  it("keeps a saved small-venue chart rendered when invalid draft input is blocked without mutating editor state", async () => {
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ layouts: [{
+      id: "layout-saved", organizerId: "org-1", name: "Saved Small Hall", version: 2, status: "PUBLISHED",
+      sections: [{ code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", label: "Row A", seats: [{ code: "1", label: "A1", accessibility: false, companionAllowed: false, isAisle: true, obstructedView: false }] }], gaZones: [] }],
+    }] }) } as Response);
+    const onCreate = jest.fn().mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={onCreate} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
+    expect(screen.getByLabelText("Saved Small Hall version 2 layout")).toHaveTextContent("Row Row A: A1");
+
+    await user.click(screen.getByLabelText("Include a general-admission zone in this draft"));
+    await user.clear(screen.getByLabelText("Capacity"));
+    await user.click(screen.getByRole("button", { name: "Create layout draft" }));
+
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Saved Small Hall version 2 layout")).toHaveTextContent("Row Row A: A1");
+    expect(screen.getByLabelText("Row A seats")).toHaveTextContent("12345678");
+    fetchMock.mockRestore();
+  });
+
   it("renders loading and empty states for an organizer with no versioned layouts", async () => {
     let resolveFetch: ((value: Response) => void) | undefined;
     const fetchMock = jest.spyOn(global, "fetch").mockImplementation(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
