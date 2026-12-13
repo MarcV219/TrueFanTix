@@ -19,7 +19,7 @@ const input = {
 };
 
 function fixture(seat: { status: "HELD" | "AVAILABLE"; holdToken: string | null; holdExpiresAt: Date | null }) {
-  const state = { ...seat };
+  const state = { version: 0, ...seat };
   const tx = {
     primaryOrder: { findFirst: jest.fn().mockResolvedValue({ id: "order-1" }) },
     primaryPaymentAttempt: { findFirst: jest.fn().mockResolvedValue({ id: "payment-1" }) },
@@ -32,7 +32,7 @@ function fixture(seat: { status: "HELD" | "AVAILABLE"; holdToken: string | null;
           && state.holdToken === where.holdToken
           && state.holdExpiresAt !== null && state.holdExpiresAt > where.holdExpiresAt.gt;
         if (!payable) return { count: 0 };
-        Object.assign(state, data);
+        Object.assign(state, data, data.version?.increment ? { version: state.version + data.version.increment } : {});
         return { count: 1 };
       }),
     },
@@ -55,7 +55,11 @@ describe("held seat order-binding contract", () => {
     expect(tx.primaryOrder.findFirst).toHaveBeenCalledWith({ where: expect.objectContaining({
       id: "order-1", eventId: "event-1", buyerUserId: "buyer-1", status: "PAID",
     }), select: { id: true } });
-    expect(state).toEqual({ status: "SOLD", holdToken: null, holdExpiresAt: null });
+    expect(state).toEqual({ status: "SOLD", holdToken: null, holdExpiresAt: null, version: 1 });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
+      data: { status: "SOLD", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
+    });
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
       action: "EVENT_SEATS_SOLD",
       payload: expect.objectContaining({ orderId: "order-1", paymentAttemptId: "payment-1", seatIds: ["seat-1"], holdToken: "hold-1" }),
@@ -70,7 +74,7 @@ describe("held seat order-binding contract", () => {
 
     await expect(service.finalizeHeldSeats(input)).rejects.toThrow("SEAT_HOLD_NOT_PAYABLE");
 
-    expect(state).toEqual(seat);
+    expect(state).toEqual({ ...seat, version: 0 });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });

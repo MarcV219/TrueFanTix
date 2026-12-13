@@ -52,7 +52,7 @@ export class PrimaryEventSeatPaymentService {
       if (!payment) throw new PrimaryDomainError("SEAT_PAYMENT_NOT_PAYABLE");
       const sold = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: input.seatIds }, status: "HELD", holdToken, holdExpiresAt: { gt: now } },
-        data: { status: "SOLD", holdToken: null, holdExpiresAt: null },
+        data: { status: "SOLD", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
       });
       if (sold.count !== input.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_NOT_PAYABLE");
       await recordPrimaryAuditAndOutbox(this.capability, tx as never, {
