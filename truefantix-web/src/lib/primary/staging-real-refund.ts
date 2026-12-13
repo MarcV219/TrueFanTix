@@ -7,6 +7,7 @@ import { requirePrimaryStripeTestConfig } from "./payment-service";
 import { PrimaryDomainError } from "./organizer-service";
 import { assertPrimaryRefundProviderReconciliation } from "./refund-reconciliation";
 import { PrimaryEventSeatCancellationService } from "./seat-cancellation-service";
+import { refundedEventSeatIds } from "./refund-seat-identity";
 
 const POLICY_ID = "primary-refund-policy-v1";
 const REASON = "Buyer-requested isolated staging QA refund.";
@@ -78,10 +79,11 @@ export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, prov
     }
     if (organizerActor && organizerActor.id === locked.requestedByUserId) {
       const links = await tx.primaryEventSeatLifecycleLink.findMany({ where: { organizerId: locked.organizerId, eventId: locked.eventId, admissionTicketId: { in: tickets.map((ticket) => ticket.id) } }, select: { eventSeatId: true } });
-      if (links.length) {
+      const seatIds = refundedEventSeatIds(links);
+      if (seatIds.length) {
         const transactionBoundDb = { $transaction: <T>(callback: (nested: typeof tx) => Promise<T>) => callback(tx) };
         await new PrimaryEventSeatCancellationService(transactionBoundDb as never, capability).cancelSoldSeats({
-          actor: organizerActor, organizerId: locked.organizerId, eventId: locked.eventId, seatIds: links.map((link) => link.eventSeatId),
+          actor: organizerActor, organizerId: locked.organizerId, eventId: locked.eventId, seatIds,
           cancellationKey: `refund:${locked.id}`, refundId: locked.id, requestId: `refund:${locked.id}`,
         });
       }
