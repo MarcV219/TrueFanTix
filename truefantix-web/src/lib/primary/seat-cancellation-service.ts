@@ -13,6 +13,7 @@ type SeatCancellationTx = {
 };
 type SeatCancellationDb = { $transaction<T>(fn: (tx: SeatCancellationTx) => Promise<T>, options: { isolationLevel: "Serializable" }): Promise<T> };
 type Actor = { id: string; role: UserRole };
+export type SeatCancellationInput = { actor: Actor; organizerId: string; eventId: string; seatIds: string[]; cancellationKey: string; refundId?: string; requestId: string };
 
 function selection(seatIds: string[]) {
   if (seatIds.length === 0) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
@@ -23,7 +24,7 @@ function selection(seatIds: string[]) {
 export class PrimaryEventSeatCancellationService {
   constructor(private readonly db: SeatCancellationDb, private readonly capability: PrimaryPreflightCapability, private readonly clock: () => Date = () => new Date()) {}
 
-  cancelSoldSeats(input: { actor: Actor; organizerId: string; eventId: string; seatIds: string[]; cancellationKey: string; refundId?: string; requestId: string }) {
+  cancelSoldSeats(input: SeatCancellationInput) {
     selection(input.seatIds);
     const cancellationKey = input.cancellationKey.trim();
     if (!cancellationKey) throw new PrimaryDomainError("SEAT_CANCELLATION_KEY_REQUIRED");

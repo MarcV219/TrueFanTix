@@ -6,6 +6,7 @@ import { requirePrimaryPreflight } from "./config";
 import { requirePrimaryStripeTestConfig } from "./payment-service";
 import { PrimaryDomainError } from "./organizer-service";
 import { assertPrimaryRefundProviderReconciliation } from "./refund-reconciliation";
+import { PrimaryEventSeatCancellationService } from "./seat-cancellation-service";
 
 const POLICY_ID = "primary-refund-policy-v1";
 const REASON = "Buyer-requested isolated staging QA refund.";
@@ -43,8 +44,8 @@ async function recordPrimaryRefundProviderEvent(
   await tx.primaryRefundProviderEvent.create({ data: input });
 }
 
-export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, providerEventId: string, eventType: string, providerCreatedAt: Date) {
-  assertStagingBoundary();
+export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, providerEventId: string, eventType: string, providerCreatedAt: Date, organizerActor?: { id: string; role: "USER" | "ADMIN" }) {
+  const { capability } = assertStagingBoundary();
   const refundId = provider.metadata?.primaryRefundId;
   if (!refundId) throw new PrimaryDomainError("REFUND_METADATA_REQUIRED");
   const refund = await prisma.primaryRefund.findUnique({ where: { id: refundId }, include: { payment: { select: { providerIntentId: true } }, attempts: { orderBy: { ordinal: "desc" }, take: 1 } } });
@@ -75,6 +76,16 @@ export async function reconcilePrimaryStripeRefund(provider: Stripe.Refund, prov
       await tx.primaryAdmissionRevocation.create({ data: { organizerId: ticket.organizerId, eventId: ticket.eventId, admissionTicketId: ticket.id, credentialId: ticket.credential.id, refundId: locked.id, policyVersionId: locked.policyVersionId, actorUserId: locked.requestedByUserId, cause: "REFUND", reason: locked.reason, idempotencyKey: `${locked.requestKey}:revoke:${ticket.id}`, effectiveAt: new Date() } });
       await tx.primaryAdmissionTicket.update({ where: { id: ticket.id }, data: { status: "VOIDED", voidedAt: new Date(), voidReason: locked.reason } });
     }
+    if (organizerActor && organizerActor.id === locked.requestedByUserId) {
+      const links = await tx.primaryEventSeatLifecycleLink.findMany({ where: { organizerId: locked.organizerId, eventId: locked.eventId, admissionTicketId: { in: tickets.map((ticket) => ticket.id) } }, select: { eventSeatId: true } });
+      if (links.length) {
+        const transactionBoundDb = { $transaction: <T>(callback: (nested: typeof tx) => Promise<T>) => callback(tx) };
+        await new PrimaryEventSeatCancellationService(transactionBoundDb as never, capability).cancelSoldSeats({
+          actor: organizerActor, organizerId: locked.organizerId, eventId: locked.eventId, seatIds: links.map((link) => link.eventSeatId),
+          cancellationKey: `refund:${locked.id}`, refundId: locked.id, requestId: `refund:${locked.id}`,
+        });
+      }
+    }
     const reservation = await tx.primaryInventoryReservation.findUniqueOrThrow({ where: { id: locked.order.reservationId } });
     const remaining = reservation.quantity - tickets.length;
     // Reservation quantity is immutable positive evidence; RELEASED removes its capacity hold.
@@ -94,7 +105,7 @@ export async function handlePrimaryRefundStripeEvent(event: Stripe.Event) {
   throw new PrimaryDomainError("UNSUPPORTED_REFUND_PROVIDER_EVENT");
 }
 
-export async function refundPaidPrimaryStagingOrder(input: { orderId: string; requesterUserId: string; buyerUserId?: string; authorizedOrganizerId?: string; ticketIds?: string[] }) {
+export async function refundPaidPrimaryStagingOrder(input: { orderId: string; requesterUserId: string; buyerUserId?: string; authorizedOrganizerId?: string; ticketIds?: string[]; organizerActor?: { id: string; role: "USER" | "ADMIN" } }) {
   const { stripeConfig } = assertStagingBoundary();
   if (!input.buyerUserId && !input.authorizedOrganizerId) throw new PrimaryDomainError("REFUND_AUTHORIZATION_REQUIRED");
   if (input.buyerUserId && input.requesterUserId !== input.buyerUserId) throw new PrimaryDomainError("REFUND_AUTHORIZATION_REQUIRED");
@@ -164,5 +175,5 @@ export async function refundPaidPrimaryStagingOrder(input: { orderId: string; re
     throw error;
   }
 
-  return reconcilePrimaryStripeRefund(provider, `refund-response:${provider.id}`, `refund.${provider.status ?? "pending"}`, new Date(provider.created * 1000));
+  return reconcilePrimaryStripeRefund(provider, `refund-response:${provider.id}`, `refund.${provider.status ?? "pending"}`, new Date(provider.created * 1000), input.organizerActor);
 }

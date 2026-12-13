@@ -18,7 +18,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const body = await req.json().catch(() => ({})) as Record<string, unknown>;
   const ticketId = typeof body.ticketId === "string" ? body.ticketId.trim() : "";
   try {
-    const result = await refundPaidPrimaryStagingOrder({ orderId: id, requesterUserId: actor.id, authorizedOrganizerId: order.organizerId, ticketIds: ticketId ? [ticketId] : undefined });
+    const result = await refundPaidPrimaryStagingOrder({ orderId: id, requesterUserId: actor.id, authorizedOrganizerId: order.organizerId, ticketIds: ticketId ? [ticketId] : undefined, organizerActor: { id: actor.id, role: actor.role } });
     return NextResponse.json({ ok: true, ...result }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "REFUND_FAILED" }, { status: 409 }); }
 }
