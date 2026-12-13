@@ -67,6 +67,13 @@ describe("primary payment seat-hold binding contract", () => {
     expect(tx.primaryPaymentSeatHoldBinding.create).not.toHaveBeenCalled();
   });
 
+  it("rejects a held selection from the wrong snapshot or hold token before reservation binding", async () => {
+    const { tx, service } = fixture({ activeSeatIds: [] });
+    await expect(service.bind({ ...input, layoutSnapshotId: "snapshot-other" })).rejects.toThrow("PAYMENT_SEAT_HOLD_NOT_ACTIVE");
+    await expect(service.bind({ ...input, holdToken: "hold-other" })).rejects.toThrow("PAYMENT_SEAT_HOLD_NOT_ACTIVE");
+    expect(tx.primaryPaymentSeatHoldBinding.create).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["snapshot", { ...input, layoutSnapshotId: "snapshot-2" }],
     ["hold token", { ...input, holdToken: "hold-2" }],
