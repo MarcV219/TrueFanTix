@@ -1,8 +1,8 @@
 import { execSync } from "child_process";
 
-// Fail locally when the caller forgets to select a disposable or explicitly
-// approved target. Regression runs must never default to the production site.
-const BASE_URL = process.env.LIVE_BASE_URL || "http://127.0.0.1:3000";
+// This suite is opt-in: regression runs must never target a local or remote
+// service unless the caller explicitly supplies an approved target.
+const BASE_URL = process.env.LIVE_BASE_URL;
 
 type CurlResult = { status: number; body: any };
 
@@ -22,7 +22,7 @@ function curlJson(method: string, path: string, body?: unknown): CurlResult {
   return { status, body: parsed };
 }
 
-describe("live API integration (dev env)", () => {
+(BASE_URL ? describe : describe.skip)("live API integration (dev env)", () => {
   jest.setTimeout(30000);
 
   it("POST /api/orders/checkout is protected before reservation", () => {
