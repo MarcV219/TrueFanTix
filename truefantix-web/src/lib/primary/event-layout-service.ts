@@ -38,7 +38,7 @@ export function materializeEventLayoutInventory(layout: SourceLayout, scope: Inv
     obstructedView: seat.obstructedView,
     status: seat.status === "ACTIVE" ? "AVAILABLE" as const : seat.status,
     blockedReason: seat.blockedReason,
-    killedAt: seat.killedAt,
+    killedAt: seat.killedAt ? new Date(seat.killedAt) : null,
   }))));
   const zones = layout.sections.flatMap((section) => section.gaZones.map((zone) => ({
     ...scope,
@@ -49,7 +49,7 @@ export function materializeEventLayoutInventory(layout: SourceLayout, scope: Inv
     capacity: zone.capacity,
     status: zone.status === "ACTIVE" ? "AVAILABLE" as const : zone.status,
     blockedReason: zone.blockedReason,
-    killedAt: zone.killedAt,
+    killedAt: zone.killedAt ? new Date(zone.killedAt) : null,
   })));
 
   return { seats, zones };
