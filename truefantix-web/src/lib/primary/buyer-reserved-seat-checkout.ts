@@ -1,7 +1,7 @@
 import { PrimaryDomainError } from "./organizer-service";
 
 export type BuyerReservedSeatSelection = { layoutSnapshotId: string; seatIds: string[] };
-export type BuyerReservedSeatHold = BuyerReservedSeatSelection & { holdToken: string };
+export type BuyerReservedSeatHold = BuyerReservedSeatSelection & { holdToken: string; expiresAt: string };
 
 function normalizeSelection(input: BuyerReservedSeatSelection) {
   const layoutSnapshotId = input.layoutSnapshotId.trim();
@@ -17,12 +17,16 @@ export function buildBuyerSeatHoldRequest(selection: BuyerReservedSeatSelection)
 export function isBuyerReservedSeatHold(value: unknown): value is BuyerReservedSeatHold {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<BuyerReservedSeatHold>;
-  if (typeof candidate.holdToken !== "string" || !Array.isArray(candidate.seatIds) || candidate.seatIds.some((seatId) => typeof seatId !== "string") || typeof candidate.layoutSnapshotId !== "string") return false;
+  if (typeof candidate.holdToken !== "string" || typeof candidate.expiresAt !== "string" || !Array.isArray(candidate.seatIds) || candidate.seatIds.some((seatId) => typeof seatId !== "string") || typeof candidate.layoutSnapshotId !== "string") return false;
   try {
-    return Boolean(candidate.holdToken.trim()) && Boolean(normalizeSelection({ layoutSnapshotId: candidate.layoutSnapshotId, seatIds: candidate.seatIds }));
+    return Boolean(candidate.holdToken.trim()) && Number.isFinite(Date.parse(candidate.expiresAt)) && Boolean(normalizeSelection({ layoutSnapshotId: candidate.layoutSnapshotId, seatIds: candidate.seatIds }));
   } catch {
     return false;
   }
+}
+
+export function isActiveBuyerReservedSeatHold(hold: BuyerReservedSeatHold, now = Date.now()) {
+  return Date.parse(hold.expiresAt) > now;
 }
 
 export function buildBuyerCheckoutBody(input: { ticketTypeId: string; quantity: number; idempotencyKey: string; hold?: BuyerReservedSeatHold }) {

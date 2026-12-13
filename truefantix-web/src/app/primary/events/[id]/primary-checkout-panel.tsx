@@ -4,7 +4,7 @@ import { FormEvent, useMemo, useState } from "react";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { loadStripe } from "@stripe/stripe-js";
 import { apiFetch } from "@/lib/api-fetch";
-import { buildBuyerCheckoutBody, isBuyerReservedSeatHold, type BuyerReservedSeatHold } from "@/lib/primary/buyer-reserved-seat-checkout";
+import { buildBuyerCheckoutBody, isActiveBuyerReservedSeatHold, isBuyerReservedSeatHold, type BuyerReservedSeatHold } from "@/lib/primary/buyer-reserved-seat-checkout";
 import { useBuyerSeatSelection } from "@/components/primary/buyer-seat-selection";
 
 export type TicketType = { id: string; name: string; description: string | null; currency: string; basePriceMinor: number; minimumPerOrder: number | null; maximumPerOrder: number | null; available: number };
@@ -40,7 +40,7 @@ export default function PrimaryCheckoutPanel({ eventId, ticketTypes }: { eventId
     if (selection?.selection) {
       const holdResponse = await apiFetch(`/api/primary/events/${encodeURIComponent(eventId)}/seats/hold`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(selection.selection) });
       const holdBody = await holdResponse.json().catch(() => null);
-      if (!holdResponse.ok || !isBuyerReservedSeatHold(holdBody?.hold) || holdBody.hold.layoutSnapshotId !== selection.selection.layoutSnapshotId || holdBody.hold.seatIds.join("|") !== selection.selection.seatIds.join("|")) { setError(holdBody?.error ?? "Selected seats could not be held."); setBusy(false); return; }
+      if (!holdResponse.ok || !isBuyerReservedSeatHold(holdBody?.hold) || !isActiveBuyerReservedSeatHold(holdBody.hold) || holdBody.hold.layoutSnapshotId !== selection.selection.layoutSnapshotId || holdBody.hold.seatIds.join("|") !== selection.selection.seatIds.join("|")) { setError(holdBody?.error ?? "Selected seats could not be held."); setBusy(false); return; }
       hold = holdBody.hold;
     }
     const response = await apiFetch(`/api/primary/events/${encodeURIComponent(eventId)}/checkout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(buildBuyerCheckoutBody({ ticketTypeId, quantity: checkoutQuantity, idempotencyKey, hold })) });
