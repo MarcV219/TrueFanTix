@@ -130,6 +130,30 @@ describe("venue layout editor", () => {
     fetchMock.mockRestore();
   });
 
+  it("clears a prior organizer's loaded layout snapshot before publish or bind can cross scopes", async () => {
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ layouts: [
+      { id: "layout-org-1", organizerId: "org-1", name: "Organizer one hall", version: 2, status: "DRAFT", sections: [] },
+    ] }) } as Response);
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[
+      { id: "org-1", displayName: "Synthetic Events", status: "APPROVED" },
+      { id: "org-2", displayName: "Other Events", status: "APPROVED" },
+    ]} events={[{ id: "event-1", title: "Synthetic Event" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
+    await user.selectOptions(screen.getByLabelText("Layout draft"), "layout-org-1");
+    await user.selectOptions(screen.getByLabelText("Event to bind"), "event-1");
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-2");
+
+    expect(screen.queryByLabelText("Loaded venue layout charts")).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Organizer one hall/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish layout" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Bind layout to event" })).toBeDisabled();
+    fetchMock.mockRestore();
+  });
+
   it("renders the isolated layouts API error as an alert", async () => {
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: false, json: async () => ({ error: "STAGING_LAYOUTS_UNAVAILABLE" }) } as Response);
     const user = userEvent.setup();

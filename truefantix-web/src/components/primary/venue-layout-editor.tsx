@@ -106,6 +106,15 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
     });
   }
 
+  function changeOrganizer(nextOrganizerId: string) {
+    setOrganizerId(nextOrganizerId);
+    setLayouts([]);
+    setSelectedLayoutId("");
+    setBindEventId("");
+    setLayoutNotice("");
+    setLayoutLoadState("idle");
+  }
+
   function adjustRowSeatCount(rowIndex: number, delta: number) {
     setRows((current) => {
       const next = current.map((count, index) => index === rowIndex ? Math.min(100, Math.max(1, count + delta)) : count);
@@ -166,7 +175,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
       <p className="mt-1 text-sm text-slate-600">Create a draft only. Publishing and event binding remain separate, reviewable actions.</p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label className="text-sm">Approved organizer
-          <select required className={`${inputClass} mt-1`} value={organizerId} onChange={(event) => setOrganizerId(event.target.value)}>
+          <select required className={`${inputClass} mt-1`} value={organizerId} onChange={(event) => changeOrganizer(event.target.value)}>
             <option value="">Choose…</option>
             {organizers.filter((organizer) => organizer.status === "APPROVED").map((organizer) => <option key={organizer.id} value={organizer.id}>{organizer.displayName}</option>)}
           </select>
