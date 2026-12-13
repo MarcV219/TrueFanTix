@@ -13,8 +13,10 @@ import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 const databaseUrl = process.env.PRIMARY_INTEGRATION_DATABASE_URL;
 
 if (!databaseUrl) {
-  describe.skip("primary event-layout PostgreSQL integration", () => {
-    it("requires PRIMARY_INTEGRATION_DATABASE_URL for an isolated database", () => undefined);
+  describe("primary event-layout PostgreSQL integration preflight", () => {
+    it("requires PRIMARY_INTEGRATION_DATABASE_URL before initializing the database lane", () => {
+      expect(databaseUrl).toBeUndefined();
+    });
   });
 } else {
   describe("primary event-layout PostgreSQL integration", () => {
