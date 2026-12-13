@@ -23,11 +23,11 @@ function fixture(options: { replay?: unknown; lifecycle?: unknown; assignmentCou
 describe("primary event-seat transfer", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("atomically rebinds the exact lifecycle-linked seat, invalidates the prior ticket, and versions inventory", async () => {
+  it("atomically rebinds only the exact lifecycle-linked seat scope, invalidates the prior ticket, and versions inventory", async () => {
     const { tx, db, service } = fixture();
     await expect(service.transfer(input)).resolves.toEqual({ eventSeatId: "seat-1", priorTicketId: "ticket-1", newTicketId: "ticket-2", replayed: false });
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
-    expect(tx.primaryEventSeatAssignment.updateMany).toHaveBeenCalledWith({ where: { eventSeatId: "seat-1", currentHolderUserId: "buyer-1", activeTicketId: "ticket-1" }, data: { currentHolderUserId: "buyer-2", activeTicketId: "ticket-2" } });
+    expect(tx.primaryEventSeatAssignment.updateMany).toHaveBeenCalledWith({ where: { eventSeatId: "seat-1", organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", currentHolderUserId: "buyer-1", activeTicketId: "ticket-1" }, data: { currentHolderUserId: "buyer-2", activeTicketId: "ticket-2" } });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({ where: { id: "seat-1", status: "SOLD", admittedAt: null, version: 4 }, data: { version: { increment: 1 } } });
     expect(tx.primaryEventSeatLifecycleLink.update).toHaveBeenCalledWith({ where: { eventSeatId: "seat-1" }, data: { admissionTicketId: "ticket-2", orderLineId: "line-2" } });
     expect(tx.primaryAdmissionTicket.update).toHaveBeenCalledWith({ where: { id: "ticket-1" }, data: { status: "VOIDED", voidedAt: now, voidReason: "RESERVED_SEAT_TRANSFERRED" } });
@@ -64,6 +64,17 @@ describe("primary event-seat transfer", () => {
     await expect(service.transfer(input)).rejects.toThrow("SEAT_TRANSFER_CONCURRENT_MODIFICATION");
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(tx.primaryEventSeatLifecycleLink.update).not.toHaveBeenCalled();
+  });
+
+  it("fails closed if another transition changes the exact seat version after reassignment", async () => {
+    const { tx, service } = fixture({ versionCount: 0 });
+
+    await expect(service.transfer(input)).rejects.toThrow("SEAT_TRANSFER_CONCURRENT_MODIFICATION");
+
+    expect(tx.primaryEventSeatLifecycleLink.update).not.toHaveBeenCalled();
+    expect(tx.primaryAdmissionTicket.update).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatTransferHistory.create).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
   it("requires the active holder to authorize the transfer", async () => {

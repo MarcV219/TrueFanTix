@@ -125,7 +125,14 @@ export class PrimaryEventSeatTransferService {
       if (!recipientTicket) throw new PrimaryDomainError("SEAT_TRANSFER_RECIPIENT_TICKET_MISMATCH");
 
       const reassigned = await tx.primaryEventSeatAssignment.updateMany({
-        where: { eventSeatId: scope.eventSeatId, currentHolderUserId: fromUserId, activeTicketId: priorTicket.id },
+        where: {
+          eventSeatId: scope.eventSeatId,
+          organizerId: scope.organizerId,
+          eventId: scope.eventId,
+          layoutSnapshotId: scope.layoutSnapshotId,
+          currentHolderUserId: fromUserId,
+          activeTicketId: priorTicket.id,
+        },
         data: { currentHolderUserId: toUserId, activeTicketId: recipientTicket.id },
       });
       if (reassigned.count !== 1) throw new PrimaryDomainError("SEAT_TRANSFER_CONCURRENT_MODIFICATION");
