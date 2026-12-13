@@ -40,4 +40,28 @@ describe("buyer venue map", () => {
     await user.click(screen.getByRole("button", { name: /A1 · available/ }));
     expect(screen.getByTestId("selection")).toHaveTextContent('{"layoutSnapshotId":"snapshot-1","seatIds":["a1"]}');
   });
+
+  it("keeps an available selection while accessible and aisle filters reach no match, and never selects an unavailable seat", async () => {
+    const user = userEvent.setup();
+    render(<BuyerVenueMap seats={[
+      { ...seats[0], isAisle: false },
+      { ...seats[1], id: "a3", label: "A3", isAisle: true },
+      { ...seats[2], accessibility: false, isAisle: true },
+    ]} />);
+
+    const selected = screen.getByRole("button", { name: /A1 · available · accessible, companion allowed/ });
+    await user.click(selected);
+    await user.click(screen.getByRole("checkbox", { name: "Show unavailable" }));
+    const unavailable = screen.getByRole("button", { name: /B1 · sold · aisle, obstructed view/ });
+    expect(unavailable).toBeDisabled();
+    await user.click(unavailable);
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    expect(selected).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("checkbox", { name: "Accessible seats" }));
+    await user.click(screen.getByRole("checkbox", { name: "Aisle seats" }));
+    expect(screen.getByRole("status")).toHaveTextContent("0 seat(s) shown");
+    expect(screen.getByText("No seats match these filters.")).toBeInTheDocument();
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+  });
 });
