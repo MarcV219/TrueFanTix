@@ -46,7 +46,7 @@ export function normalizeVenueLayoutImport(input: VenueLayoutImport): Normalized
       const rowCode = code(row.code, "ROW_CODE"); if (rowCodes.has(rowCode)) throw new PrimaryDomainError("DUPLICATE_ROW_CODE"); rowCodes.add(rowCode);
       if (!Array.isArray(row.seats) || row.seats.length < 1 || row.seats.length > 200) throw new PrimaryDomainError("INVALID_ROW_SEATS");
       const seatCodes = new Set<string>();
-      return { code: rowCode, label: label(row.label, rowCode, "ROW_LABEL"), seats: orderByCode(row.seats.map((seat) => { const seatCode = code(seat.code, "SEAT_CODE"); if (seatCodes.has(seatCode)) throw new PrimaryDomainError("DUPLICATE_SEAT_CODE"); seatCodes.add(seatCode); return { code: `${rowCode}-${seatCode}`, label: label(seat.label, `${rowCode}${seatCode}`, "SEAT_LABEL"), accessibility: !!seat.accessibility, companionAllowed: !!seat.companionAllowed, isAisle: !!seat.isAisle, obstructedView: !!seat.obstructedView }; })) };
+      return { code: rowCode, label: label(row.label, rowCode, "ROW_LABEL"), seats: orderByCode(row.seats.map((seat) => { const seatCode = code(seat.code, "SEAT_CODE"); if (seatCodes.has(seatCode)) throw new PrimaryDomainError("DUPLICATE_SEAT_CODE"); seatCodes.add(seatCode); const accessibility = !!seat.accessibility; if (seat.companionAllowed && !accessibility) throw new PrimaryDomainError("INVALID_COMPANION_SEAT"); return { code: `${rowCode}-${seatCode}`, label: label(seat.label, `${rowCode}${seatCode}`, "SEAT_LABEL"), accessibility, companionAllowed: !!seat.companionAllowed, isAisle: !!seat.isAisle, obstructedView: !!seat.obstructedView }; })) };
     })) } as Section;
   }));
   const configurationHash = createHash("sha256").update(canonical({ name, sections })).digest("hex");

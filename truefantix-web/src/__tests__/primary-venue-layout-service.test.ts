@@ -32,6 +32,12 @@ describe("primary venue layout import normalization", () => {
     expect(normalized.sections[0].rows?.flatMap((row) => row.seats.map((seat) => seat.code))).toEqual(["A-1", "B-1"]);
   });
 
+  it("rejects companion seating that is not attached to an accessible seat", () => {
+    expect(() => normalizeVenueLayoutImport({ name: "Invalid companion", sections: [{
+      code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1", companionAllowed: true }] }],
+    }] })).toThrow("INVALID_COMPANION_SEAT");
+  });
+
   it("normalizes a general-admission zone without reserved-row references", () => {
     const normalized = normalizeVenueLayoutImport({ name: " Lawn layout ", sections: [{ code: " lawn ", name: " Festival lawn ", kind: "GENERAL_ADMISSION", gaZone: { code: " ga-lawn ", name: " Lawn access ", capacity: 250, accessibility: true } }] });
     expect(normalized).toMatchObject({ name: "Lawn layout", sections: [{ code: "LAWN", name: "Festival lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA-LAWN", name: "Lawn access", capacity: 250, accessibility: true } }] });
