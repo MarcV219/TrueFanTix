@@ -25,13 +25,15 @@ type Props = { seats: BuyerVenueSeat[] };
 export default function BuyerVenueMap({ seats }: Props) {
   const selection = useBuyerSeatSelection();
   const [accessibleOnly, setAccessibleOnly] = useState(false);
+  const [companionOnly, setCompanionOnly] = useState(false);
   const [aisleOnly, setAisleOnly] = useState(false);
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const visibleSeats = useMemo(() => seats.filter((seat) =>
     (showUnavailable || seat.status === "AVAILABLE")
     && (!accessibleOnly || seat.accessibility)
-    && (!aisleOnly || seat.isAisle)), [accessibleOnly, aisleOnly, seats, showUnavailable]);
+    && (!companionOnly || seat.companionAllowed)
+    && (!aisleOnly || seat.isAisle)), [accessibleOnly, aisleOnly, companionOnly, seats, showUnavailable]);
   const rows = useMemo(() => {
     const grouped = new Map<string, BuyerVenueSeat[]>();
     for (const seat of visibleSeats) {
@@ -58,6 +60,7 @@ export default function BuyerVenueMap({ seats }: Props) {
     <fieldset className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
       <legend className="sr-only">Seat filters</legend>
       <label className="flex items-center gap-2"><input type="checkbox" checked={accessibleOnly} onChange={(event) => setAccessibleOnly(event.target.checked)} />Accessible seats</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={companionOnly} onChange={(event) => setCompanionOnly(event.target.checked)} />Companion seating</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={aisleOnly} onChange={(event) => setAisleOnly(event.target.checked)} />Aisle seats</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={showUnavailable} onChange={(event) => setShowUnavailable(event.target.checked)} />Show unavailable</label>
     </fieldset>

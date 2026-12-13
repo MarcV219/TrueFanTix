@@ -64,4 +64,18 @@ describe("buyer venue map", () => {
     expect(screen.getByText("No seats match these filters.")).toBeInTheDocument();
     expect(screen.getByText("1 selected")).toBeInTheDocument();
   });
+
+  it("filters to companion-eligible seats without exposing unavailable or non-companion inventory", async () => {
+    const user = userEvent.setup();
+    render(<BuyerVenueMap seats={seats} />);
+
+    await user.click(screen.getByRole("checkbox", { name: "Companion seating" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("1 seat(s) shown");
+    expect(screen.getByRole("button", { name: /A1 · available · accessible, companion allowed, aisle/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /A2/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /B1/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Accessible seats" }));
+    expect(screen.getByRole("status")).toHaveTextContent("1 seat(s) shown");
+  });
 });
