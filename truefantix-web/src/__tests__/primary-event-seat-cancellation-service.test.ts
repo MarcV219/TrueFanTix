@@ -40,10 +40,10 @@ describe("primary event-seat cancellation", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
-  it("rejects held or already-admitted seats without mutation", async () => {
+  it("fails closed for a mixed held/already-admitted selection without mutation", async () => {
     const { tx, service } = fixture([{ ...sold("seat-1"), admittedAt: now }, sold("seat-2")]);
 
-    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_NOT_ALLOWED");
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_CONFLICT");
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
@@ -66,6 +66,15 @@ describe("primary event-seat cancellation", () => {
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ status: "SOLD", admittedAt: null }),
     }));
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("rejects a mixed sold/non-sold selection atomically before inventory or audit mutation", async () => {
+    const { tx, service } = fixture([sold("seat-1"), { ...sold("seat-2"), status: "HELD" }]);
+
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_CONFLICT");
+
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 });

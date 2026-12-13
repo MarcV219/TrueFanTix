@@ -31,9 +31,12 @@ export class PrimaryEventSeatCancellationService {
     return this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
       const seats = await tx.primaryEventSeatInventory.findMany({ where: { eventId: input.eventId, id: { in: input.seatIds } }, select: { id: true, eventId: true, status: true, admittedAt: true, cancellationKey: true } });
-      if (seats.length !== input.seatIds.length) throw new PrimaryDomainError("SEAT_CANCELLATION_NOT_ALLOWED");
+      if (seats.length !== input.seatIds.length) throw new PrimaryDomainError("SEAT_CANCELLATION_CONFLICT");
       if (seats.every((seat) => seat.status === "CANCELLED" && seat.cancellationKey === cancellationKey)) return { eventId: input.eventId, seatIds: input.seatIds, cancellationKey, replayed: true };
-      if (seats.some((seat) => seat.status !== "SOLD" || seat.admittedAt !== null)) throw new PrimaryDomainError("SEAT_CANCELLATION_NOT_ALLOWED");
+      if (seats.some((seat) => seat.status !== "SOLD" || seat.admittedAt !== null)) {
+        if (seats.some((seat) => seat.status === "SOLD" && seat.admittedAt === null)) throw new PrimaryDomainError("SEAT_CANCELLATION_CONFLICT");
+        throw new PrimaryDomainError("SEAT_CANCELLATION_NOT_ALLOWED");
+      }
       const cancelled = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, id: { in: input.seatIds }, status: "SOLD", admittedAt: null },
         data: { status: "CANCELLED", cancellationKey, cancelledAt },
