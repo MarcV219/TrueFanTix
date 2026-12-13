@@ -4,7 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
-import { PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
+import { assertActivePaymentSeatHold, PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
 import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
 import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
 import { PrimaryEventSeatHoldService } from "@/lib/primary/seat-hold-service";
@@ -257,6 +257,42 @@ if (!databaseUrl) {
         .resolves.toEqual({ status: "SOLD", holdToken: null, layoutSnapshotId: binding.snapshot.id });
       expect(await db.primaryPaymentSeatHoldBinding.count({ where: { paymentAttemptId: attempt.id } })).toBe(1);
       expect(await db.primaryOutboxMessage.count({ where: { idempotencyKey: `${input.requestId}:event-seats-sold` } })).toBe(1);
+    });
+
+    it("fails closed when a hold expires after checkout preflight but before payment-binding persistence", async () => {
+      const scope = await seedScope("checkout-preflight-race");
+      const layout = await seedLayout(scope.organizer.id, `Checkout preflight race ${runId}`);
+      const materialized = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `checkout-preflight-layout-${runId}`,
+      });
+      const eventSeat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: materialized.snapshot.id, status: "AVAILABLE" }, select: { id: true },
+      });
+      const now = new Date();
+      const token = `checkout-preflight-${runId}`;
+      const holds = new PrimaryEventSeatHoldService(db as never, () => now);
+      await holds.createExactHold({
+        eventId: scope.event.id, layoutSnapshotId: materialized.snapshot.id, seatIds: [eventSeat.id], holdToken: token,
+        expiresAt: new Date(now.getTime() + 60_000),
+      });
+      const bindingInput = {
+        organizerId: scope.organizer.id, eventId: scope.event.id, layoutSnapshotId: materialized.snapshot.id,
+        holdToken: token, seatIds: [eventSeat.id], now,
+      };
+
+      await expect(assertActivePaymentSeatHold(db as never, bindingInput)).resolves.toHaveLength(1);
+      await db.primaryEventSeatInventory.update({
+        where: { id: eventSeat.id }, data: { holdExpiresAt: new Date(now.getTime() - 1) },
+      });
+      const { attempt } = await seedPaidOrder(scope, "checkout-preflight-race");
+      const paymentBindings = new PrimaryPaymentSeatHoldBindingService(db as never);
+
+      await expect(paymentBindings.bind({ paymentAttemptId: attempt.id, buyerUserId: scope.user.id, ...bindingInput }))
+        .rejects.toMatchObject({ code: "PAYMENT_SEAT_HOLD_NOT_ACTIVE" });
+      expect(await db.primaryPaymentSeatHoldBinding.count({ where: { paymentAttemptId: attempt.id } })).toBe(0);
+      await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: eventSeat.id }, select: { status: true, holdToken: true, holdExpiresAt: true } }))
+        .resolves.toMatchObject({ status: "HELD", holdToken: token, holdExpiresAt: expect.any(Date) });
     });
 
     it("serializes expired-hold reclaim with a replacement hold and a competing cancellation", async () => {
