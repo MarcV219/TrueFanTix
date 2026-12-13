@@ -21,6 +21,11 @@ const holdQuantity = (value: number) => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new PrimaryDomainError("INVALID_SEAT_QUANTITY");
   return value;
 };
+const exactSeatIds = (value: readonly string[]) => {
+  if (value.length === 0 || value.some((seatId) => !seatId.trim())) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
+  if (new Set(value).size !== value.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
+  return value;
+};
 const versionedAvailable = (selected: readonly ReservableEventSeat[]) => selected.map(({ id, version }) => ({ id, version }));
 
 /**
@@ -40,16 +45,17 @@ export class PrimaryEventSeatHoldService {
 
   createExactHold(input: { eventId: string; layoutSnapshotId: string; seatIds: string[]; holdToken: string; expiresAt: Date }) {
     const token = holdToken(input.holdToken);
+    const seatIds = exactSeatIds(input.seatIds);
     const now = this.clock();
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
     return this.db.$transaction(async (tx) => {
       await this.reclaimExpiredInTransaction(tx, input.eventId, now);
       const inventory = await tx.primaryEventSeatInventory.findMany({
-        where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: input.seatIds } },
+        where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: seatIds } },
         select: { id: true, eventId: true, layoutSnapshotId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true, version: true },
       });
-      const selected = selectExactSeats(inventory, input.eventId, input.seatIds, input.layoutSnapshotId);
+      const selected = selectExactSeats(inventory, input.eventId, seatIds, input.layoutSnapshotId);
       const plan = buildSeatHoldPlan(input.eventId, selected);
       const changed = await tx.primaryEventSeatInventory.updateMany({
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, status: "AVAILABLE", OR: versionedAvailable(selected) },

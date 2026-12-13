@@ -63,10 +63,10 @@ describe("event seat hold contract", () => {
     })).rejects.toThrow("EXACT_SEAT_UNAVAILABLE");
 
     const duplicate = fixture([seat("seat-1")]);
-    await expect(duplicate.service.createExactHold({
+    expect(() => duplicate.service.createExactHold({
       eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1", "seat-1"], holdToken: "duplicate", expiresAt,
-    })).rejects.toThrow("DUPLICATE_SEAT_SELECTION");
-    expect(duplicate.tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
+    })).toThrow("DUPLICATE_SEAT_SELECTION");
+    expect(duplicate.tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
   });
 
   it("deterministically selects best available seats and excludes another snapshot", async () => {
