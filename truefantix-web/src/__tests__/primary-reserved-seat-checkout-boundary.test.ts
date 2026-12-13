@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { assertActivePaymentSeatHold } from "@/lib/primary/payment-seat-hold-binding-service";
 import { parseReservedSeatCheckoutBinding } from "@/lib/primary/reserved-seat-checkout-binding";
 
 const root = process.cwd();
@@ -32,5 +33,19 @@ describe("reserved-seat checkout binding boundary", () => {
     expect(payment).toContain("holdToken: input.seatHoldBinding.holdToken");
     expect(payment).toContain("seatIds: input.seatHoldBinding.seatIds");
     expect(payment).toContain("}, { isolationLevel: \"Serializable\" });");
+  });
+
+  it("preflights an active hold before reservation and order preparation", () => {
+    expect(checkout).toContain("await assertActivePaymentSeatHold");
+    expect(checkout.indexOf("await assertActivePaymentSeatHold")).toBeLessThan(checkout.indexOf("reservationService.createHold"));
+    expect(checkout.indexOf("await assertActivePaymentSeatHold")).toBeLessThan(checkout.indexOf("orderService.create"));
+  });
+
+  it.each(["expired", "mismatched", "already consumed"])("rejects a %s hold before any checkout write", async () => {
+    const reader = { primaryEventSeatInventory: { findMany: jest.fn().mockResolvedValue([]) } };
+
+    await expect(assertActivePaymentSeatHold(reader, { organizerId: "organizer-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1"], now: new Date("2026-12-13T12:00:00.000Z") })).rejects.toThrow("PAYMENT_SEAT_HOLD_NOT_ACTIVE");
+
+    expect(reader.primaryEventSeatInventory.findMany).toHaveBeenCalledWith({ where: expect.objectContaining({ layoutSnapshotId: "snapshot-1", holdToken: "hold-1", status: "HELD", holdExpiresAt: { gt: new Date("2026-12-13T12:00:00.000Z") } }), select: { id: true } });
   });
 });

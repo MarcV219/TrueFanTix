@@ -11,6 +11,7 @@ import { PrimaryPaymentService, requirePrimaryStripePublishableTestKey, requireP
 import { PrimaryAccessError } from "@/lib/primary/authorization";
 import { PrimaryDomainError } from "@/lib/primary/organizer-service";
 import { parseReservedSeatCheckoutBinding } from "@/lib/primary/reserved-seat-checkout-binding";
+import { assertActivePaymentSeatHold } from "@/lib/primary/payment-seat-hold-binding-service";
 
 function noStore(response: NextResponse) {
   response.headers.set("Cache-Control", "private, no-store");
@@ -34,6 +35,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     const publishableKey = requirePrimaryStripePublishableTestKey(gate.capability);
     const ticketType = await prisma.primaryTicketType.findFirst({ where: { id: ticketTypeId, eventId, status: "ACTIVE", event: { status: "APPROVED", organizer: { status: "APPROVED" } } } });
     if (!ticketType) return noStore(NextResponse.json({ ok: false, error: "EVENT_NOT_FOUND" }, { status: 404 }));
+    if (reservedSeatBinding.requested) await assertActivePaymentSeatHold(prisma as never, { organizerId: ticketType.organizerId, eventId, layoutSnapshotId: reservedSeatBinding.layoutSnapshotId, holdToken: reservedSeatBinding.holdToken, seatIds: reservedSeatBinding.seatIds, now: new Date() });
     const actor = { id: gate.user.id, role: gate.user.role };
     const reservationService = new PrimaryReservationService(prisma, gate.capability);
     const reservation = await reservationService.createHold({ actor, organizerId: ticketType.organizerId, eventId, ticketTypeId, quantity, idempotencyKey: `${idempotencyKey}:hold` });
