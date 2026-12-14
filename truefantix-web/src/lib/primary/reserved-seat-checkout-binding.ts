@@ -9,3 +9,12 @@ export function parseReservedSeatCheckoutBinding(body: { layoutSnapshotId?: unkn
   if (!layoutSnapshotId || !holdToken || !seatIds.length || new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("INVALID_RESERVED_SEAT_CHECKOUT");
   return { requested: true as const, layoutSnapshotId, holdToken, seatIds };
 }
+
+export function assertReservedSeatCheckoutQuantity(
+  binding: ReturnType<typeof parseReservedSeatCheckoutBinding>,
+  quantity: number,
+) {
+  if (binding.requested && binding.seatIds.length !== quantity) {
+    throw new PrimaryDomainError("RESERVED_SEAT_QUANTITY_MISMATCH");
+  }
+}

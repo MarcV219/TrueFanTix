@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertActivePaymentSeatHold } from "@/lib/primary/payment-seat-hold-binding-service";
-import { parseReservedSeatCheckoutBinding } from "@/lib/primary/reserved-seat-checkout-binding";
+import { assertReservedSeatCheckoutQuantity, parseReservedSeatCheckoutBinding } from "@/lib/primary/reserved-seat-checkout-binding";
 
 const root = process.cwd();
 const checkout = readFileSync(join(root, "src/app/api/primary/events/[id]/checkout/route.ts"), "utf8");
@@ -21,6 +21,16 @@ describe("reserved-seat checkout binding boundary", () => {
     expect(parseReservedSeatCheckoutBinding({ layoutSnapshotId: " snapshot-1 ", holdToken: " hold-1 ", seatIds: [" seat-1 "] })).toEqual({
       requested: true, layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1"],
     });
+  });
+
+  it("requires the order quantity to match the held seat set before checkout writes", () => {
+    const binding = parseReservedSeatCheckoutBinding({ layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1", "seat-2"] });
+
+    expect(() => assertReservedSeatCheckoutQuantity(binding, 1)).toThrow("RESERVED_SEAT_QUANTITY_MISMATCH");
+    expect(() => assertReservedSeatCheckoutQuantity(binding, 2)).not.toThrow();
+    expect(() => assertReservedSeatCheckoutQuantity(parseReservedSeatCheckoutBinding({}), 3)).not.toThrow();
+    expect(checkout).toContain("assertReservedSeatCheckoutQuantity(reservedSeatBinding, quantity)");
+    expect(checkout.indexOf("assertReservedSeatCheckoutQuantity")).toBeLessThan(checkout.indexOf("reservationService.createHold"));
   });
 
   it("validates requested hold scope and creates the payment attempt and binding in one transaction", () => {

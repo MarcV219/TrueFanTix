@@ -10,7 +10,7 @@ import { createPrimaryOrderInternalCapability, PrimaryOrderService } from "@/lib
 import { PrimaryPaymentService, requirePrimaryStripePublishableTestKey, requirePrimaryStripeTestConfig, StripeTestModeAdapter } from "@/lib/primary/payment-service";
 import { PrimaryAccessError } from "@/lib/primary/authorization";
 import { PrimaryDomainError } from "@/lib/primary/organizer-service";
-import { parseReservedSeatCheckoutBinding } from "@/lib/primary/reserved-seat-checkout-binding";
+import { assertReservedSeatCheckoutQuantity, parseReservedSeatCheckoutBinding } from "@/lib/primary/reserved-seat-checkout-binding";
 import { assertActivePaymentSeatHold } from "@/lib/primary/payment-seat-hold-binding-service";
 
 function noStore(response: NextResponse) {
@@ -31,6 +31,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     if (!ticketTypeId || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10 || !idempotencyKey || idempotencyKey.length > 200) {
       return noStore(NextResponse.json({ ok: false, error: "INVALID_CHECKOUT" }, { status: 400 }));
     }
+    assertReservedSeatCheckoutQuantity(reservedSeatBinding, quantity);
     const stripeConfig = requirePrimaryStripeTestConfig(gate.capability);
     const publishableKey = requirePrimaryStripePublishableTestKey(gate.capability);
     const ticketType = await prisma.primaryTicketType.findFirst({ where: { id: ticketTypeId, eventId, status: "ACTIVE", event: { status: "APPROVED", organizer: { status: "APPROVED" } } } });
