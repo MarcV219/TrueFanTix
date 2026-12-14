@@ -149,6 +149,30 @@ if (!databaseUrl) {
       await expect(db.primaryEventLayoutSnapshot.update({ where: { id: result.snapshot.id }, data: { sourceLayoutName: "mutated" } })).rejects.toThrow(/immutable/i);
     });
 
+    it("freezes materialized EventSeat and EventGA projection fields while allowing seat lifecycle state", async () => {
+      const scope = await seedScope("inventory-immutability");
+      const layout = await seedLayout(scope.organizer.id, `Inventory immutability ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `inventory-immutability-${runId}`,
+      });
+      const seat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "AVAILABLE" }, select: { id: true },
+      });
+      const zone = await db.primaryEventGaZoneInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id }, select: { id: true },
+      });
+
+      await expect(db.primaryEventSeatInventory.update({ where: { id: seat.id }, data: { label: "rewritten" } }))
+        .rejects.toThrow(/projection fields are immutable/i);
+      await expect(db.primaryEventGaZoneInventory.update({ where: { id: zone.id }, data: { capacity: 999 } }))
+        .rejects.toThrow(/projection fields are immutable/i);
+      await expect(db.primaryEventSeatInventory.update({ where: { id: seat.id }, data: { status: "BLOCKED", blockedReason: "Staging hold" } }))
+        .resolves.toMatchObject({ id: seat.id, status: "BLOCKED", blockedReason: "Staging hold" });
+      await expect(db.primaryEventSeatInventory.delete({ where: { id: seat.id } }))
+        .rejects.toThrow(/cannot be deleted/i);
+    });
+
     it("replays the same immutable event snapshot without duplicating inventory or audit/outbox evidence", async () => {
       const scope = await seedScope("replay");
       const layout = await seedLayout(scope.organizer.id, `Replay ${runId}`);
