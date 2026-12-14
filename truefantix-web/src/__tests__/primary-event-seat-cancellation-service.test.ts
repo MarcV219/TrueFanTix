@@ -11,7 +11,13 @@ type TestSeat = { id: string; eventId: string; status: "SOLD" | "CANCELLED" | "H
 const sold = (id: string): TestSeat => ({ id, eventId: "event-1", status: "SOLD", admittedAt: null, cancellationKey: null });
 
 function fixture(seats: TestSeat[] = [sold("seat-1"), sold("seat-2")], changedCount = seats.length) {
-  const tx = { primaryEventSeatInventory: { findMany: jest.fn().mockResolvedValue(seats), updateMany: jest.fn().mockResolvedValue({ count: changedCount }) } };
+  const tx = {
+    primaryEventSeatInventory: {
+      findMany: jest.fn().mockImplementation(({ where }: { where: { cancellationKey?: string } }) =>
+        where.cancellationKey ? seats.filter((seat) => seat.cancellationKey === where.cancellationKey) : seats),
+      updateMany: jest.fn().mockResolvedValue({ count: changedCount }),
+    },
+  };
   const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>, _options: unknown) => callback(tx)) };
   return { tx, db, service: new PrimaryEventSeatCancellationService(db as never, {} as never, () => now) };
 }
@@ -36,6 +42,18 @@ describe("primary event-seat cancellation", () => {
     const { tx, service } = fixture(seats);
 
     await expect(service.cancelSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], cancellationKey: "cancel-1", replayed: true });
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("rejects reuse of a cancellation key for a different seat scope before mutation", async () => {
+    const seats = [
+      { ...sold("seat-1"), status: "CANCELLED" as const, cancellationKey: "cancel-1" },
+      sold("seat-2"),
+    ];
+    const { tx, service } = fixture(seats);
+
+    await expect(service.cancelSoldSeats({ ...input, seatIds: ["seat-2"] })).rejects.toThrow("SEAT_CANCELLATION_IDEMPOTENCY_CONFLICT");
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });

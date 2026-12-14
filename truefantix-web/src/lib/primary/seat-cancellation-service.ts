@@ -33,6 +33,13 @@ export class PrimaryEventSeatCancellationService {
     const cancelledAt = this.clock();
     return this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
+      const priorScope = await tx.primaryEventSeatInventory.findMany({
+        where: { eventId: input.eventId, cancellationKey },
+        select: { id: true },
+      });
+      if (priorScope.length !== 0 && (priorScope.length !== input.seatIds.length || priorScope.some((seat) => !input.seatIds.includes(seat.id)))) {
+        throw new PrimaryDomainError("SEAT_CANCELLATION_IDEMPOTENCY_CONFLICT");
+      }
       const seats = await tx.primaryEventSeatInventory.findMany({ where: { eventId: input.eventId, id: { in: input.seatIds } }, select: { id: true, eventId: true, status: true, admittedAt: true, cancellationKey: true } });
       if (seats.length !== input.seatIds.length) throw new PrimaryDomainError("SEAT_CANCELLATION_CONFLICT");
       if (seats.every((seat) => seat.status === "CANCELLED" && seat.cancellationKey === cancellationKey)) return { eventId: input.eventId, seatIds: input.seatIds, cancellationKey, replayed: true };
