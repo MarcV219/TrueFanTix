@@ -19,6 +19,14 @@ describe("primary venue layout import normalization", () => {
     expect(() => normalizeVenueLayoutImport({ name: "Bad", sections: [{ code: "GA", name: "GA", kind: "GENERAL_ADMISSION", rows: [], gaZone: { code: "GA", name: "GA", capacity: 0 } }] })).toThrow("INVALID_GA_CAPACITY");
   });
 
+  it("rejects malformed JSON objects and flag values with domain errors instead of coercing them", () => {
+    expect(() => normalizeVenueLayoutImport(null)).toThrow("INVALID_LAYOUT_IMPORT");
+    expect(() => normalizeVenueLayoutImport({ name: "Bad section", sections: [null] })).toThrow("INVALID_SECTION");
+    expect(() => normalizeVenueLayoutImport({ name: "Bad row", sections: [{ code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [null] }] })).toThrow("INVALID_ROW");
+    expect(() => normalizeVenueLayoutImport({ name: "Bad seat", sections: [{ code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [null] }] }] })).toThrow("INVALID_SEAT");
+    expect(() => normalizeVenueLayoutImport({ name: "Bad flag", sections: [{ code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1", accessibility: "true" }] }] }] })).toThrow("INVALID_SEAT_ACCESSIBILITY");
+  });
+
   it("rejects missing reserved rows or seats and GA sections without a zone", () => {
     expect(() => normalizeVenueLayoutImport({ name: "Missing rows", sections: [{ code: "A", name: "A", kind: "RESERVED_SEATING", rows: [] }] })).toThrow("INVALID_RESERVED_SECTION");
     expect(() => normalizeVenueLayoutImport({ name: "Missing seats", sections: [{ code: "A", name: "A", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [] }] }] })).toThrow("INVALID_ROW_SEATS");
