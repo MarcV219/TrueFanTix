@@ -47,10 +47,11 @@ describe("primary event-seat cancellation", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it("rejects a blank EventSeat identity before authorization or a transaction begins", () => {
+  it("rejects blank or noncanonical EventSeat identities before authorization or a transaction begins", () => {
     const { db, service } = fixture();
 
     expect(() => service.cancelSoldSeats({ ...input, seatIds: ["seat-1", "  "] })).toThrow("SEAT_SELECTION_REQUIRED");
+    expect(() => service.cancelSoldSeats({ ...input, seatIds: ["seat-1", " seat-2 "] })).toThrow("SEAT_SELECTION_REQUIRED");
     expect(authorizePrimaryEvent).not.toHaveBeenCalled();
     expect(db.$transaction).not.toHaveBeenCalled();
   });
