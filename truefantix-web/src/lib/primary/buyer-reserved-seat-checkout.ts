@@ -1,6 +1,7 @@
 import { PrimaryDomainError } from "./organizer-service";
 
 export type BuyerReservedSeatSelection = { layoutSnapshotId: string; seatIds: string[] };
+export type BuyerBestAvailableSeatSelection = { layoutSnapshotId: string; quantity: number };
 export type BuyerReservedSeatHold = BuyerReservedSeatSelection & { holdToken: string; expiresAt: string };
 
 function normalizeSelection(input: BuyerReservedSeatSelection) {
@@ -12,6 +13,13 @@ function normalizeSelection(input: BuyerReservedSeatSelection) {
 
 export function buildBuyerSeatHoldRequest(selection: BuyerReservedSeatSelection) {
   return normalizeSelection(selection);
+}
+
+export function buildBuyerBestAvailableSeatHoldRequest(selection: BuyerBestAvailableSeatSelection) {
+  const layoutSnapshotId = selection.layoutSnapshotId.trim();
+  if (!layoutSnapshotId) throw new PrimaryDomainError("INVALID_RESERVED_SEAT_CHECKOUT");
+  if (!Number.isSafeInteger(selection.quantity) || selection.quantity <= 0) throw new PrimaryDomainError("INVALID_SEAT_QUANTITY");
+  return { layoutSnapshotId, quantity: selection.quantity };
 }
 
 export function isBuyerReservedSeatHold(value: unknown): value is BuyerReservedSeatHold {
