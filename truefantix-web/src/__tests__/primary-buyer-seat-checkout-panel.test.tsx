@@ -23,6 +23,12 @@ function SelectSeats() {
   return null;
 }
 
+function SelectBestAvailable() {
+  const selection = useBuyerSeatSelection();
+  useEffect(() => selection?.setBestAvailableQuantity(2), []);
+  return null;
+}
+
 describe("buyer selected-seat checkout", () => {
   beforeEach(() => mockedApiFetch.mockReset());
 
@@ -49,6 +55,31 @@ describe("buyer selected-seat checkout", () => {
     await user.click(await screen.findByRole("button", { name: "Hold selected seats and continue" }));
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("alert")).toHaveTextContent("Selected seats could not be held.");
+  });
+
+  it("posts the explicit best-available hold request and submits its returned seat IDs", async () => {
+    const user = userEvent.setup();
+    mockedApiFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ hold: { layoutSnapshotId: "snapshot-1", seatIds: ["seat-a1", "seat-a2"], holdToken: "best-hold", expiresAt: "2099-01-01T00:00:00.000Z" } }) } as Response)
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ error: "CHECKOUT_STOPPED" }) } as Response);
+
+    render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><SelectBestAvailable /><PrimaryCheckoutPanel eventId="event-1" ticketTypes={[{ id: "ticket-1", name: "Reserved", description: null, currency: "cad", basePriceMinor: 2500, minimumPerOrder: 1, maximumPerOrder: 4, available: 4 }]} /></BuyerSeatSelectionProvider>);
+
+    await user.click(await screen.findByRole("button", { name: "Hold best available seats and continue" }));
+    await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(2));
+    expect(mockedApiFetch.mock.calls[0]).toEqual(["/api/primary/events/event-1/seats/hold", expect.objectContaining({ body: JSON.stringify({ selection: "BEST_AVAILABLE", layoutSnapshotId: "snapshot-1", quantity: 2 }) })]);
+    expect(JSON.parse(String(mockedApiFetch.mock.calls[1][1]?.body))).toMatchObject({ layoutSnapshotId: "snapshot-1", holdToken: "best-hold", seatIds: ["seat-a1", "seat-a2"], quantity: 2 });
+  });
+
+  it("shows the best-available hold error without starting checkout", async () => {
+    const user = userEvent.setup();
+    mockedApiFetch.mockResolvedValueOnce({ ok: false, json: async () => ({ error: "INSUFFICIENT_AVAILABLE_SEATS" }) } as Response);
+
+    render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><SelectBestAvailable /><PrimaryCheckoutPanel eventId="event-1" ticketTypes={[{ id: "ticket-1", name: "Reserved", description: null, currency: "cad", basePriceMinor: 2500, minimumPerOrder: 1, maximumPerOrder: 4, available: 4 }]} /></BuyerSeatSelectionProvider>);
+
+    await user.click(await screen.findByRole("button", { name: "Hold best available seats and continue" }));
+    await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("alert")).toHaveTextContent("INSUFFICIENT_AVAILABLE_SEATS");
   });
 
   it("keeps GA checkout unchanged when no reserved seats are selected", async () => {

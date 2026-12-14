@@ -29,6 +29,7 @@ export default function BuyerVenueMap({ seats }: Props) {
   const [aisleOnly, setAisleOnly] = useState(false);
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bestAvailableQuantity, setBestAvailableQuantity] = useState(1);
   const visibleSeats = useMemo(() => seats.filter((seat) =>
     (showUnavailable || seat.status === "AVAILABLE")
     && (!accessibleOnly || seat.accessibility)
@@ -73,5 +74,11 @@ export default function BuyerVenueMap({ seats }: Props) {
         return <button type="button" key={seat.id} aria-label={`${seat.label} · ${available ? "available" : seat.status.toLowerCase()}${details ? ` · ${details}` : ""}`} aria-pressed={selected} disabled={!available} onClick={() => toggleSeat(seat)} className={`min-h-8 min-w-8 rounded px-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${selected ? "bg-blue-700 text-white" : available ? seat.accessibility ? "bg-violet-700 text-white" : "bg-white text-slate-900 ring-1 ring-slate-300" : "bg-slate-200 text-slate-600"}`}>{seat.label}</button>;
       })}</div></div>)}
     </div>}
+    <fieldset className="mt-5 rounded-xl border border-blue-200 bg-white p-4">
+      <legend className="px-1 text-sm font-semibold">Or choose best available</legend>
+      <p className="text-xs text-slate-600">This clears any map selection and asks the pilot hold service to select the next available seats at checkout.</p>
+      <div className="mt-3 flex flex-wrap items-end gap-2"><label className="text-sm font-medium">Quantity<input aria-label="Best available quantity" className="mt-1 w-24 rounded border border-slate-300 p-2" type="number" min="1" max={seats.filter((seat) => seat.status === "AVAILABLE").length} value={bestAvailableQuantity} onChange={(event) => setBestAvailableQuantity(Math.max(1, Number(event.target.value) || 1))} /></label><button type="button" className="rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-semibold text-blue-800" onClick={() => { setSelectedIds([]); selection?.setBestAvailableQuantity(bestAvailableQuantity); }}>Use best available</button>{selection?.bestAvailableSelection && <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700" onClick={() => selection.setBestAvailableQuantity(null)}>Clear</button>}</div>
+      {selection?.bestAvailableSelection && <p className="mt-3 text-sm text-blue-900" role="status">Best available: {selection.bestAvailableSelection.quantity} seat(s) will be held at checkout.</p>}
+    </fieldset>
   </section>;
 }

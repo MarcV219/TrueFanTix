@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import BuyerVenueMap from "@/components/primary/buyer-venue-map";
 import { BuyerSeatSelectionProvider, useBuyerSeatSelection } from "@/components/primary/buyer-seat-selection";
@@ -31,14 +31,32 @@ describe("buyer venue map", () => {
   it("passes the selected snapshot-scoped seat IDs to the checkout selection boundary", async () => {
     function SelectionBoundary() {
       const selection = useBuyerSeatSelection();
-      return <output data-testid="selection">{JSON.stringify(selection?.selection)}</output>;
+      return <output data-testid="selection">{JSON.stringify({ exact: selection?.selection, best: selection?.bestAvailableSelection })}</output>;
     }
 
     const user = userEvent.setup();
     render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={seats} /><SelectionBoundary /></BuyerSeatSelectionProvider>);
 
     await user.click(screen.getByRole("button", { name: /A1 · available/ }));
-    expect(screen.getByTestId("selection")).toHaveTextContent('{"layoutSnapshotId":"snapshot-1","seatIds":["a1"]}');
+    expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":{"layoutSnapshotId":"snapshot-1","seatIds":["a1"]},"best":null}');
+  });
+
+  it("sets an explicit best-available quantity and clears the exact map selection", async () => {
+    function SelectionBoundary() {
+      const selection = useBuyerSeatSelection();
+      return <output data-testid="selection">{JSON.stringify({ exact: selection?.selection, best: selection?.bestAvailableSelection })}</output>;
+    }
+
+    const user = userEvent.setup();
+    render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={seats} /><SelectionBoundary /></BuyerSeatSelectionProvider>);
+
+    await user.click(screen.getByRole("button", { name: /A1 · available/ }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Best available quantity" }), { target: { value: "2" } });
+    await user.click(screen.getByRole("button", { name: "Use best available" }));
+
+    expect(screen.getByText("Best available: 2 seat(s) will be held at checkout.")).toBeInTheDocument();
+    expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":null,"best":{"layoutSnapshotId":"snapshot-1","quantity":2}}');
+    expect(screen.getByText("0 selected")).toBeInTheDocument();
   });
 
   it("keeps an available selection while accessible and aisle filters reach no match, and never selects an unavailable seat", async () => {
