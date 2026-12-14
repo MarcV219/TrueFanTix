@@ -255,6 +255,33 @@ if (!databaseUrl) {
         .resolves.toMatchObject({ status: "HELD", holdToken: expect.stringMatching(new RegExp(`^race-[ab]-${runId}$`)), version: 1 });
     });
 
+    it("allows only one conflicting serializable best-available hold to commit", async () => {
+      const scope = await seedScope("best-available-race");
+      const layout = await seedLayout(scope.organizer.id, `Best available race ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `best-available-bind-${runId}`,
+      });
+      await db.primaryEventSeatInventory.updateMany({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id },
+        data: { status: "AVAILABLE", blockedReason: null, killedAt: null },
+      });
+      const holds = new PrimaryEventSeatHoldService(db as never);
+      const expiresAt = new Date(Date.now() + 60_000);
+
+      const results = await Promise.allSettled([
+        holds.createBestAvailableHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, quantity: 2, holdToken: `best-race-a-${runId}`, expiresAt }),
+        holds.createBestAvailableHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, quantity: 2, holdToken: `best-race-b-${runId}`, expiresAt }),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      const held = await db.primaryEventSeatInventory.findMany({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "HELD" }, select: { holdToken: true },
+      });
+      expect(held).toEqual([{ holdToken: expect.stringMatching(new RegExp(`^best-race-[ab]-${runId}$`)) }, { holdToken: expect.stringMatching(new RegExp(`^best-race-[ab]-${runId}$`)) }]);
+    });
+
     it("persists the snapshot-scoped payment hold binding and finalizes its matching held seat exactly once", async () => {
       const scope = await seedScope("payment-finalization");
       const layout = await seedLayout(scope.organizer.id, `Payment finalization ${runId}`);
