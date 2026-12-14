@@ -27,6 +27,12 @@ describe("primary venue layout import normalization", () => {
     expect(() => normalizeVenueLayoutImport({ name: "Bad flag", sections: [{ code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1", accessibility: "true" }] }] }] })).toThrow("INVALID_SEAT_ACCESSIBILITY");
   });
 
+  it("rejects unrecognized import fields instead of hashing a lossy editor payload", () => {
+    expect(() => normalizeVenueLayoutImport({ name: "Extra root", sections: [], previewOnly: true })).toThrow("INVALID_LAYOUT_IMPORT_FIELD");
+    expect(() => normalizeVenueLayoutImport({ name: "Extra section", sections: [{ code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1", editorColor: "blue" }] }], mapScale: 2 }] })).toThrow("INVALID_SECTION_FIELD");
+    expect(() => normalizeVenueLayoutImport({ name: "Extra GA", sections: [{ code: "GA", name: "General admission", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "General admission", capacity: 1, available: true } }] })).toThrow("INVALID_GA_SECTION_FIELD");
+  });
+
   it("rejects missing reserved rows or seats and GA sections without a zone", () => {
     expect(() => normalizeVenueLayoutImport({ name: "Missing rows", sections: [{ code: "A", name: "A", kind: "RESERVED_SEATING", rows: [] }] })).toThrow("INVALID_RESERVED_SECTION");
     expect(() => normalizeVenueLayoutImport({ name: "Missing seats", sections: [{ code: "A", name: "A", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [] }] }] })).toThrow("INVALID_ROW_SEATS");

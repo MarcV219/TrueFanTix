@@ -17,6 +17,10 @@ const record = (value: unknown, field: string): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new PrimaryDomainError(`INVALID_${field}`);
   return value as Record<string, unknown>;
 };
+const only = (value: Record<string, unknown>, field: string, keys: string[]) => {
+  if (Object.keys(value).some((key) => !keys.includes(key))) throw new PrimaryDomainError(`INVALID_${field}_FIELD`);
+  return value;
+};
 const code = (value: unknown, field: string) => {
   if (typeof value !== "string") throw new PrimaryDomainError(`INVALID_${field}`);
   const normalized = value.trim().toUpperCase();
@@ -37,19 +41,19 @@ const canonical = (value: unknown): string => Array.isArray(value) ? `[${value.m
 const orderByCode = <T extends { code: string }>(items: T[]) => [...items].sort((left, right) => left.code.localeCompare(right.code, "en", { numeric: true, sensitivity: "base" }));
 
 export function normalizeVenueLayoutImport(input: unknown): NormalizedVenueLayout {
-  const imported = record(input, "LAYOUT_IMPORT");
+  const imported = only(record(input, "LAYOUT_IMPORT"), "LAYOUT_IMPORT", ["name", "sections"]);
   const name = label(imported.name, "", "LAYOUT_NAME");
   if (!Array.isArray(imported.sections) || imported.sections.length < 1 || imported.sections.length > 24) throw new PrimaryDomainError("INVALID_LAYOUT_SECTIONS");
   const sectionCodes = new Set<string>();
   const gaZoneCodes = new Set<string>();
   const layoutSeatCodes = new Set<string>();
   const sections = orderByCode(imported.sections.map((rawSection) => {
-    const section = record(rawSection, "SECTION");
+    const section = only(record(rawSection, "SECTION"), "SECTION", ["code", "name", "kind", "rows", "gaZone"]);
     const sectionCode = code(section.code, "SECTION_CODE");
     if (sectionCodes.has(sectionCode)) throw new PrimaryDomainError("DUPLICATE_SECTION_CODE"); sectionCodes.add(sectionCode);
     if (section.kind === "GENERAL_ADMISSION") {
       if (section.rows !== undefined && (!Array.isArray(section.rows) || section.rows.length)) throw new PrimaryDomainError("INVALID_GA_SECTION");
-      const zone = record(section.gaZone, "GA_SECTION");
+      const zone = only(record(section.gaZone, "GA_SECTION"), "GA_SECTION", ["code", "name", "capacity", "accessibility"]);
       const capacity = zone.capacity;
       if (typeof capacity !== "number" || !Number.isSafeInteger(capacity) || capacity <= 0 || capacity > 100000) throw new PrimaryDomainError("INVALID_GA_CAPACITY");
       const gaZoneCode = code(zone.code, "GA_ZONE_CODE");
@@ -61,11 +65,11 @@ export function normalizeVenueLayoutImport(input: unknown): NormalizedVenueLayou
     if (section.rows.length > 100) throw new PrimaryDomainError("TOO_MANY_ROWS");
     const rowCodes = new Set<string>();
     return { code: sectionCode, name: label(section.name, sectionCode, "SECTION_NAME"), kind: section.kind, rows: orderByCode(section.rows.map((rawRow) => {
-      const row = record(rawRow, "ROW");
+      const row = only(record(rawRow, "ROW"), "ROW", ["code", "label", "seats"]);
       const rowCode = code(row.code, "ROW_CODE"); if (rowCodes.has(rowCode)) throw new PrimaryDomainError("DUPLICATE_ROW_CODE"); rowCodes.add(rowCode);
       if (!Array.isArray(row.seats) || row.seats.length < 1 || row.seats.length > 200) throw new PrimaryDomainError("INVALID_ROW_SEATS");
       const seatCodes = new Set<string>();
-      return { code: rowCode, label: label(row.label, rowCode, "ROW_LABEL"), seats: orderByCode(row.seats.map((rawSeat) => { const seat = record(rawSeat, "SEAT"); const seatCode = code(seat.code, "SEAT_CODE"); if (seatCodes.has(seatCode)) throw new PrimaryDomainError("DUPLICATE_SEAT_CODE"); seatCodes.add(seatCode); const layoutSeatCode = `${rowCode}-${seatCode}`; if (layoutSeatCodes.has(layoutSeatCode)) throw new PrimaryDomainError("DUPLICATE_LAYOUT_SEAT_CODE"); layoutSeatCodes.add(layoutSeatCode); const accessibility = optionalBoolean(seat.accessibility, "SEAT_ACCESSIBILITY"); const companionAllowed = optionalBoolean(seat.companionAllowed, "SEAT_COMPANION_ALLOWED"); if (companionAllowed && !accessibility) throw new PrimaryDomainError("INVALID_COMPANION_SEAT"); return { code: layoutSeatCode, label: label(seat.label, `${rowCode}${seatCode}`, "SEAT_LABEL"), accessibility, companionAllowed, isAisle: optionalBoolean(seat.isAisle, "SEAT_AISLE"), obstructedView: optionalBoolean(seat.obstructedView, "SEAT_OBSTRUCTED_VIEW") }; })) };
+      return { code: rowCode, label: label(row.label, rowCode, "ROW_LABEL"), seats: orderByCode(row.seats.map((rawSeat) => { const seat = only(record(rawSeat, "SEAT"), "SEAT", ["code", "label", "accessibility", "companionAllowed", "isAisle", "obstructedView"]); const seatCode = code(seat.code, "SEAT_CODE"); if (seatCodes.has(seatCode)) throw new PrimaryDomainError("DUPLICATE_SEAT_CODE"); seatCodes.add(seatCode); const layoutSeatCode = `${rowCode}-${seatCode}`; if (layoutSeatCodes.has(layoutSeatCode)) throw new PrimaryDomainError("DUPLICATE_LAYOUT_SEAT_CODE"); layoutSeatCodes.add(layoutSeatCode); const accessibility = optionalBoolean(seat.accessibility, "SEAT_ACCESSIBILITY"); const companionAllowed = optionalBoolean(seat.companionAllowed, "SEAT_COMPANION_ALLOWED"); if (companionAllowed && !accessibility) throw new PrimaryDomainError("INVALID_COMPANION_SEAT"); return { code: layoutSeatCode, label: label(seat.label, `${rowCode}${seatCode}`, "SEAT_LABEL"), accessibility, companionAllowed, isAisle: optionalBoolean(seat.isAisle, "SEAT_AISLE"), obstructedView: optionalBoolean(seat.obstructedView, "SEAT_OBSTRUCTED_VIEW") }; })) };
     })) } as Section;
   }));
   const configurationHash = createHash("sha256").update(canonical({ name, sections })).digest("hex");
