@@ -19,7 +19,7 @@ function required(value: string, code: string) {
 }
 
 function uniqueSeatIds(seatIds: string[]) {
-  if (seatIds.length === 0) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
+  if (seatIds.length === 0 || seatIds.some((seatId) => !seatId.trim())) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
   if (new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
 }
 

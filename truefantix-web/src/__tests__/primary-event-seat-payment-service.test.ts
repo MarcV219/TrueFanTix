@@ -45,6 +45,13 @@ describe("primary event-seat payment finalization", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects a blank EventSeat identity without starting a transaction", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.finalizeHeldSeats({ ...input, seatIds: ["seat-1", "  "] })).toThrow("SEAT_SELECTION_REQUIRED");
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("rejects a blank finalization request ID without starting a transaction", () => {
     const { db, service } = fixture();
 
