@@ -64,6 +64,14 @@ describe("primary event-seat admission scans", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects a blank EventSeat identity before scanner authorization or a transaction begins", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.admitSoldSeats({ ...input, seatIds: ["seat-1", "  "] })).toThrow("SEAT_SELECTION_REQUIRED");
+    expect(authorizePrimaryEvent).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("rejects a blank scan request ID before a transaction begins", () => {
     const { db, service } = fixture();
 
