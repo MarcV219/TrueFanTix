@@ -71,6 +71,20 @@ describe("pilot best-available seat hold route", () => {
     expect(createBestAvailableHold).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { selection: "BEST_AVAILABLE", layoutSnapshotId: "snapshot-1", quantity: 2, seatIds: ["seat-1"] },
+    { selection: "EXACT", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"] },
+    { layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], quantity: 1 },
+  ])("rejects an ambiguous or unknown hold mode before snapshot lookup", async (body) => {
+    const response = await POST(request(body), context);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "INVALID_REQUEST" });
+    expect(findSnapshot).not.toHaveBeenCalled();
+    expect(createExactHold).not.toHaveBeenCalled();
+    expect(createBestAvailableHold).not.toHaveBeenCalled();
+  });
+
   it("preserves the existing exact-seat request contract", async () => {
     const response = await POST(request({ layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"] }), context);
 
