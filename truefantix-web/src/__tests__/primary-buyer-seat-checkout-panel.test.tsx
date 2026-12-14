@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import PrimaryCheckoutPanel from "@/app/primary/events/[id]/primary-checkout-panel";
@@ -29,6 +29,11 @@ function SelectBestAvailable() {
   return null;
 }
 
+function SelectionBoundary() {
+  const selection = useBuyerSeatSelection();
+  return <output data-testid="selection-state">{JSON.stringify({ exact: selection?.selection, best: selection?.bestAvailableSelection })}</output>;
+}
+
 describe("buyer selected-seat checkout", () => {
   beforeEach(() => mockedApiFetch.mockReset());
 
@@ -42,6 +47,7 @@ describe("buyer selected-seat checkout", () => {
 
     await user.click(await screen.findByRole("button", { name: "Hold selected seats and continue" }));
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(2));
+    expect(screen.getByText(/Seat hold expires in/)).toBeInTheDocument();
     expect(mockedApiFetch.mock.calls[0]).toEqual(["/api/primary/events/event-1/seats/hold", expect.objectContaining({ body: JSON.stringify({ layoutSnapshotId: "snapshot-1", seatIds: ["seat-a1", "seat-a2"] }) })]);
     expect(JSON.parse(String(mockedApiFetch.mock.calls[1][1]?.body))).toMatchObject({ layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-a1", "seat-a2"], quantity: 2 });
   });
@@ -67,6 +73,7 @@ describe("buyer selected-seat checkout", () => {
 
     await user.click(await screen.findByRole("button", { name: "Hold best available seats and continue" }));
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(2));
+    expect(screen.getByText(/Seat hold expires in/)).toBeInTheDocument();
     expect(mockedApiFetch.mock.calls[0]).toEqual(["/api/primary/events/event-1/seats/hold", expect.objectContaining({ body: JSON.stringify({ selection: "BEST_AVAILABLE", layoutSnapshotId: "snapshot-1", quantity: 2 }) })]);
     expect(JSON.parse(String(mockedApiFetch.mock.calls[1][1]?.body))).toMatchObject({ layoutSnapshotId: "snapshot-1", holdToken: "best-hold", seatIds: ["seat-a1", "seat-a2"], quantity: 2 });
   });
@@ -80,6 +87,25 @@ describe("buyer selected-seat checkout", () => {
     await user.click(await screen.findByRole("button", { name: "Hold best available seats and continue" }));
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("alert")).toHaveTextContent("INSUFFICIENT_AVAILABLE_SEATS");
+  });
+
+  it("counts down a returned exact-seat hold and clears the selection at expiry", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2030-01-01T00:00:00.000Z"));
+    mockedApiFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ hold: { layoutSnapshotId: "snapshot-1", seatIds: ["seat-a1", "seat-a2"], holdToken: "hold-expiring", expiresAt: "2030-01-01T00:01:01.000Z" } }) } as Response)
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ error: "CHECKOUT_STOPPED" }) } as Response);
+
+    render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><SelectSeats /><SelectionBoundary /><PrimaryCheckoutPanel eventId="event-1" ticketTypes={[{ id: "ticket-1", name: "Reserved", description: null, currency: "cad", basePriceMinor: 2500, minimumPerOrder: 1, maximumPerOrder: 4, available: 4 }]} /></BuyerSeatSelectionProvider>);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hold selected seats and continue" })); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+
+    expect(screen.getByText("Seat hold expires in 1:01")).toBeInTheDocument();
+    expect(screen.getByTestId("selection-state")).toHaveTextContent('"exact":{"layoutSnapshotId":"snapshot-1"');
+    act(() => { jest.advanceTimersByTime(61_000); });
+    expect(screen.getByRole("alert")).toHaveTextContent("Your seat hold expired. Choose seats again to continue.");
+    expect(screen.getByTestId("selection-state")).toHaveTextContent('{"exact":null,"best":null}');
+    expect(screen.getByRole("button", { name: "Reserve and continue" })).toBeInTheDocument();
+    jest.useRealTimers();
   });
 
   it("keeps GA checkout unchanged when no reserved seats are selected", async () => {

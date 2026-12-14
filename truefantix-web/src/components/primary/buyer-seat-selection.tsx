@@ -4,7 +4,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 
 type Selection = { layoutSnapshotId: string; seatIds: string[] };
 type BestAvailableSelection = { layoutSnapshotId: string; quantity: number };
-type ContextValue = { selection: Selection | null; bestAvailableSelection: BestAvailableSelection | null; setSeatIds: (seatIds: string[]) => void; setBestAvailableQuantity: (quantity: number | null) => void };
+type ContextValue = { selection: Selection | null; bestAvailableSelection: BestAvailableSelection | null; setSeatIds: (seatIds: string[]) => void; setBestAvailableQuantity: (quantity: number | null) => void; clearSeatSelection: () => void };
 const BuyerSeatSelectionContext = createContext<ContextValue | null>(null);
 
 export function BuyerSeatSelectionProvider({ layoutSnapshotId, children }: { layoutSnapshotId: string | null; children: ReactNode }) {
@@ -15,6 +15,7 @@ export function BuyerSeatSelectionProvider({ layoutSnapshotId, children }: { lay
     bestAvailableSelection: layoutSnapshotId && bestAvailableQuantity ? { layoutSnapshotId, quantity: bestAvailableQuantity } : null,
     setSeatIds: (nextSeatIds) => { setSeatIds(nextSeatIds); if (nextSeatIds.length) setBestAvailableQuantity(null); },
     setBestAvailableQuantity: (quantity) => { setBestAvailableQuantity(quantity && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null); if (quantity) setSeatIds([]); },
+    clearSeatSelection: () => { setSeatIds([]); setBestAvailableQuantity(null); },
   }), [bestAvailableQuantity, layoutSnapshotId, seatIds]);
   return <BuyerSeatSelectionContext.Provider value={value}>{children}</BuyerSeatSelectionContext.Provider>;
 }
