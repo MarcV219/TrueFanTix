@@ -32,6 +32,13 @@ describe("primary venue layout import normalization", () => {
     expect(normalized.sections[0].rows?.flatMap((row) => row.seats.map((seat) => seat.code))).toEqual(["A-1", "B-1"]);
   });
 
+  it("rejects seat geometry that would generate a duplicate layout-wide seat identity", () => {
+    expect(() => normalizeVenueLayoutImport({ name: "Ambiguous sections", sections: [
+      { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1" }] }] },
+      { code: "BALC", name: "Balcony", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1" }] }] },
+    ] })).toThrow("DUPLICATE_LAYOUT_SEAT_CODE");
+  });
+
   it("rejects companion seating that is not attached to an accessible seat", () => {
     expect(() => normalizeVenueLayoutImport({ name: "Invalid companion", sections: [{
       code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1", companionAllowed: true }] }],

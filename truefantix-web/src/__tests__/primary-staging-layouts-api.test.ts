@@ -158,4 +158,21 @@ describe("primary staging layouts route guards", () => {
     await expect(response.json()).resolves.toEqual({ ok: false, error: "DUPLICATE_GA_ZONE_CODE" });
     expect(mockCreateDraft).toHaveBeenCalledWith(expect.objectContaining({ layout: duplicateGaZones }));
   });
+
+  it("returns the normalizer's layout-wide seat-identity error without persisting a draft", async () => {
+    const duplicateLayoutSeats = {
+      name: "Ambiguous seats",
+      sections: [
+        { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1" }] }] },
+        { code: "BALC", name: "Balcony", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1" }] }] },
+      ],
+    };
+    mockCreateDraft.mockRejectedValue(new PrimaryDomainError("DUPLICATE_LAYOUT_SEAT_CODE"));
+
+    const response = await POST(createDraftRequest("valid-token", duplicateLayoutSeats));
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "DUPLICATE_LAYOUT_SEAT_CODE" });
+    expect(mockCreateDraft).toHaveBeenCalledWith(expect.objectContaining({ layout: duplicateLayoutSeats }));
+  });
 });
