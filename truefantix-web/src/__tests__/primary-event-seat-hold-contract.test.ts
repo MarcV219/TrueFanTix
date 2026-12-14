@@ -210,6 +210,43 @@ describe("event seat hold contract", () => {
     expect(inventory[0]).toMatchObject({ status: "HELD" });
   });
 
+  it("allows only one exact-or-best-available claimant to win after both observe the same seat", async () => {
+    const inventory = [{ ...seat("seat-1"), status: "AVAILABLE" as "AVAILABLE" | "HELD", holdToken: null as string | null, holdExpiresAt: null as Date | null }];
+    let observed = 0;
+    let releaseObserved!: () => void;
+    const bothObserved = new Promise<void>((resolve) => { releaseObserved = resolve; });
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockImplementation(async () => {
+          observed += 1;
+          if (observed === 2) releaseObserved();
+          await bothObserved;
+          return inventory.map(({ holdToken: _holdToken, holdExpiresAt: _holdExpiresAt, ...item }) => ({ ...item }));
+        }),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: any; data: any }) => {
+          if (where.status === "HELD") return { count: 0 };
+          const eligible = inventory.filter((item) => item.eventId === where.eventId
+            && item.layoutSnapshotId === where.layoutSnapshotId
+            && item.status === "AVAILABLE"
+            && where.OR.some((candidate: { id: string; version: number }) => candidate.id === item.id && candidate.version === item.version));
+          eligible.forEach((item) => Object.assign(item, data, { version: item.version + data.version.increment }));
+          return { count: eligible.length };
+        }),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    const results = await Promise.allSettled([
+      service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "exact-race", expiresAt }),
+      service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 1, holdToken: "best-race", expiresAt }),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")[0]).toMatchObject({ reason: expect.objectContaining({ message: "SEAT_HOLD_CONFLICT" }) });
+    expect(inventory).toEqual([expect.objectContaining({ status: "HELD", holdToken: expect.stringMatching(/^(exact|best)-race$/), version: 1 })]);
+  });
+
   it("reclaims expired holds before an exact-seat conditional claim", async () => {
     const { tx, service } = fixture([seat("seat-1")]);
 
