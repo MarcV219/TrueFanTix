@@ -40,6 +40,50 @@ describe("primary event-seat cancellation", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("commits one competing cancellation transition and replays the winning key without another mutation", async () => {
+    const inventory = [{ ...sold("seat-1"), version: 0 }];
+    let reads = 0;
+    let releaseObserved!: () => void;
+    const bothObserved = new Promise<void>((resolve) => { releaseObserved = resolve; });
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockImplementation(async () => {
+          const observed = inventory.map((seat) => ({ ...seat }));
+          reads += 1;
+          if (reads <= 2) {
+            if (reads === 2) releaseObserved();
+            await bothObserved;
+          }
+          return observed;
+        }),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: { eventId: string; id: { in: string[] }; status: string; admittedAt: null }; data: { status: "CANCELLED"; cancellationKey: string; cancelledAt: Date; version: { increment: number } } }) => {
+          const eligible = inventory.filter((seat) => seat.eventId === where.eventId
+            && where.id.in.includes(seat.id)
+            && seat.status === where.status
+            && seat.admittedAt === where.admittedAt);
+          eligible.forEach((seat) => Object.assign(seat, data, { version: seat.version + data.version.increment }));
+          return { count: eligible.length };
+        }),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatCancellationService(db as never, {} as never, () => now);
+
+    const results = await Promise.allSettled([
+      service.cancelSoldSeats({ ...input, seatIds: ["seat-1"], cancellationKey: "cancel-a", requestId: "request-a" }),
+      service.cancelSoldSeats({ ...input, seatIds: ["seat-1"], cancellationKey: "cancel-b", requestId: "request-b" }),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")[0]).toMatchObject({ reason: expect.objectContaining({ message: "SEAT_CANCELLATION_CONFLICT" }) });
+    expect(inventory).toEqual([expect.objectContaining({ status: "CANCELLED", cancellationKey: expect.stringMatching(/^cancel-[ab]$/), version: 1 })]);
+
+    await expect(service.cancelSoldSeats({ ...input, seatIds: ["seat-1"], cancellationKey: inventory[0].cancellationKey!, requestId: "replay-request" }))
+      .resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1"], cancellationKey: inventory[0].cancellationKey, replayed: true });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(2);
+    expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects a blank cancellation request ID before opening a transaction", () => {
     const { db, service } = fixture();
 
