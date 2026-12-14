@@ -282,6 +282,34 @@ if (!databaseUrl) {
       expect(held).toEqual([{ holdToken: expect.stringMatching(new RegExp(`^best-race-[ab]-${runId}$`)) }, { holdToken: expect.stringMatching(new RegExp(`^best-race-[ab]-${runId}$`)) }]);
     });
 
+    it("release-readiness: fences exact-versus-best holds and freezes the bound snapshot projection", async () => {
+      const scope = await seedScope("release-readiness");
+      const layout = await seedLayout(scope.organizer.id, `Release readiness ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `release-readiness-bind-${runId}`,
+      });
+      const seats = await db.primaryEventSeatInventory.findMany({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id }, orderBy: { seatCode: "asc" }, select: { id: true },
+      });
+      await db.primaryEventSeatInventory.updateMany({
+        where: { id: { in: seats.map((seat) => seat.id) } }, data: { status: "AVAILABLE", blockedReason: null, killedAt: null },
+      });
+      const holds = new PrimaryEventSeatHoldService(db as never);
+      const expiresAt = new Date(Date.now() + 60_000);
+      const results = await Promise.allSettled([
+        holds.createExactHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, seatIds: [seats[0].id], holdToken: `release-exact-${runId}`, expiresAt }),
+        holds.createBestAvailableHold({ eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, quantity: 2, holdToken: `release-best-${runId}`, expiresAt }),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      await expect(db.primaryEventLayoutSnapshot.update({ where: { id: binding.snapshot.id }, data: { sourceLayoutName: "rewritten" } }))
+        .rejects.toThrow(/immutable/i);
+      await expect(db.primaryEventSeatInventory.update({ where: { id: seats[0].id }, data: { seatCode: "rewritten" } }))
+        .rejects.toThrow(/projection fields are immutable/i);
+    });
+
     it("persists the snapshot-scoped payment hold binding and finalizes its matching held seat exactly once", async () => {
       const scope = await seedScope("payment-finalization");
       const layout = await seedLayout(scope.organizer.id, `Payment finalization ${runId}`);
