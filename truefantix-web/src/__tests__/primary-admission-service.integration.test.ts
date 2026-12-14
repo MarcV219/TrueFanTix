@@ -7,6 +7,8 @@ import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { createPrimaryOrderInternalCapabilityForTests, PrimaryOrderService } from "@/lib/primary/order-service";
 import { createPrimaryAdmissionInternalCapabilityForTests, PrimaryAdmissionService, requirePrimaryAdmissionTestConfig } from "@/lib/primary/admission-service";
 import { PrimaryAdmissionScanService } from "@/lib/primary/admission-scan-service";
+import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
+import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
 
 const databaseUrl = process.env.PRIMARY_INTEGRATION_DATABASE_URL;
 if (!databaseUrl) describe.skip("primary admission PostgreSQL integration", () => { it("requires an isolated database", () => undefined); });
@@ -43,6 +45,23 @@ else describe("primary admission PostgreSQL integration", () => {
     const membership = await db.primaryOrganizerMembership.create({ data: { organizerId: scope.organizer.id, userId: user.id, role, status: "ACTIVE", acceptedAt: now, invitedByUserId: scope.buyer.id } });
     if (assigned) await db.primaryEventStaffAssignment.create({ data: { organizerId: scope.organizer.id, eventId: scope.event.id, membershipId: membership.id, assignedByUserId: scope.buyer.id } });
     return user;
+  }
+  async function reservedSeatLifecycle(scope: Awaited<ReturnType<typeof seed>>, ticket: { id: string }) {
+    const n = ++sequence;
+    await db.primaryOrganizerMembership.create({ data: { organizerId: scope.organizer.id, userId: scope.buyer.id, role: "OWNER", status: "ACTIVE", acceptedAt: now, invitedByUserId: scope.buyer.id } });
+    const layout = await db.primaryVenueLayout.create({ data: { organizerId: scope.organizer.id, name: `Admission reserved ${n}`, version: 1, status: "PUBLISHED", configurationJson: { version: 1, name: `Admission reserved ${n}` }, configurationHash: `admission-${runId}-${n}`.padEnd(64, "0").slice(0, 64), publishedAt: now } });
+    const section = await db.primaryVenueSection.create({ data: { organizerId: scope.organizer.id, layoutId: layout.id, code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", sortOrder: 0 } });
+    const row = await db.primaryVenueRow.create({ data: { organizerId: scope.organizer.id, layoutId: layout.id, sectionId: section.id, code: "A", label: "A", sortOrder: 0 } });
+    const venueSeat = await db.primaryVenueSeat.create({ data: { organizerId: scope.organizer.id, layoutId: layout.id, sectionId: section.id, rowId: row.id, code: "1", label: "A1", sortOrder: 0 } });
+    const gaSection = await db.primaryVenueSection.create({ data: { organizerId: scope.organizer.id, layoutId: layout.id, code: "GA", name: "General admission", kind: "GENERAL_ADMISSION", sortOrder: 1 } });
+    await db.primaryVenueGaZone.create({ data: { organizerId: scope.organizer.id, layoutId: layout.id, sectionId: gaSection.id, code: "GA", name: "General admission", capacity: 50 } });
+    const binding = await new PrimaryEventLayoutService(db, capability).bindAndMaterialize({ actor: { id: scope.buyer.id, role: scope.buyer.role }, organizerId: scope.organizer.id, eventId: scope.event.id, venueLayoutId: layout.id, requestId: `admission-seat-bind-${n}` });
+    const seat = await db.primaryEventSeatInventory.findUniqueOrThrow({ where: { eventId_venueSeatId: { eventId: scope.event.id, venueSeatId: venueSeat.id } } });
+    const line = await db.primaryOrderLine.findFirstOrThrow({ where: { orderId: scope.order.id } });
+    await db.primaryEventSeatInventory.update({ where: { id: seat.id }, data: { status: "SOLD" } });
+    await db.primaryEventSeatLifecycleLink.create({ data: { organizerId: scope.organizer.id, eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, eventSeatId: seat.id, orderLineId: line.id, admissionTicketId: ticket.id } });
+    const ga = await db.primaryEventGaZoneInventory.findFirstOrThrow({ where: { eventId: scope.event.id } });
+    return { seat, ga };
   }
 
   beforeAll(async () => { process.env.PRIMARY_TICKETING_ENVIRONMENT_ID = "isolated-test"; internal = createPrimaryAdmissionInternalCapabilityForTests(); await db.$executeRawUnsafe('TRUNCATE TABLE "PrimaryAdmissionCredential", "PrimaryAdmissionTicket", "PrimaryPaymentException", "PrimaryPaymentProviderEvent", "PrimaryPaymentAttempt", "PrimaryOrderPriceComponent", "PrimaryOrderLine", "PrimaryOrder", "PrimaryAuditEvent", "PrimaryOutboxMessage" CASCADE'); });
@@ -117,6 +136,19 @@ else describe("primary admission PostgreSQL integration", () => {
     await expect(scans.scan({ actor: { id: operator.id, role: operator.role }, organizerId: scope.organizer.id, eventId: scope.event.id, token: issued.token, requestId: `scan-concurrent-${accepted.suffix}`, deviceId: "gate-a" })).resolves.toEqual(accepted.value); expect(await db.primaryAdmissionScan.count()).toBe(scansBefore); expect(await db.primaryAuditEvent.count()).toBe(auditsBefore); expect(await db.primaryOutboxMessage.count()).toBe(outboxBefore);
     await expect(scans.scan({ actor: { id: operator.id, role: operator.role }, organizerId: scope.organizer.id, eventId: scope.event.id, token: issued.token, requestId: "scan-genuine-later", deviceId: "gate-a" })).resolves.toMatchObject({ result: "DUPLICATE" }); expect(await db.primaryAdmissionScan.count()).toBe(scansBefore + 1);
     await expect(db.primaryAdmissionScan.update({ where: { id: a.scanId! }, data: { deviceId: "changed" } })).rejects.toBeTruthy(); await expect(db.primaryAdmissionScan.delete({ where: { id: b.scanId! } })).rejects.toBeTruthy();
+  });
+
+  it("admits a lifecycle-linked reserved seat and keeps unrelated GA inventory unchanged when its cancelled ticket is voided", async () => {
+    const acceptedScope = await seed(1); const acceptedAdmission = new PrimaryAdmissionService(db, capability, config, () => new Date(now)); const [accepted] = await acceptedAdmission.issue({ internalCapability: internal, organizerId: acceptedScope.organizer.id, eventId: acceptedScope.event.id, orderId: acceptedScope.order.id, idempotencyKey: "seat-admission-accepted" }); const acceptedSeat = await reservedSeatLifecycle(acceptedScope, accepted.ticket); const acceptedOperator = await scanner(acceptedScope); const acceptedScans = new PrimaryAdmissionScanService(db, capability, acceptedAdmission, () => new Date(now));
+    await expect(acceptedScans.scan({ actor: { id: acceptedOperator.id, role: acceptedOperator.role }, organizerId: acceptedScope.organizer.id, eventId: acceptedScope.event.id, token: accepted.token, requestId: "seat-admission-accepted-scan" })).resolves.toMatchObject({ result: "ACCEPTED" });
+    await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: acceptedSeat.seat.id }, select: { status: true, admittedAt: true } })).resolves.toEqual({ status: "SOLD", admittedAt: now });
+
+    const cancelledScope = await seed(1); const cancelledAdmission = new PrimaryAdmissionService(db, capability, config, () => new Date(now)); const [cancelled] = await cancelledAdmission.issue({ internalCapability: internal, organizerId: cancelledScope.organizer.id, eventId: cancelledScope.event.id, orderId: cancelledScope.order.id, idempotencyKey: "seat-admission-cancelled" }); const cancelledSeat = await reservedSeatLifecycle(cancelledScope, cancelled.ticket); const gaBefore = { status: cancelledSeat.ga.status, capacity: cancelledSeat.ga.capacity, updatedAt: cancelledSeat.ga.updatedAt };
+    await new PrimaryEventSeatCancellationService(db, capability, () => new Date(now)).cancelSoldSeats({ actor: { id: cancelledScope.buyer.id, role: cancelledScope.buyer.role }, organizerId: cancelledScope.organizer.id, eventId: cancelledScope.event.id, seatIds: [cancelledSeat.seat.id], cancellationKey: "seat-admission-cancel", requestId: "seat-admission-cancel-request" });
+    await cancelledAdmission.void({ internalCapability: internal, admissionTicketId: cancelled.ticket.id, reason: "Synthetic seat cancellation", idempotencyKey: "seat-admission-cancel-void" }); const cancelledOperator = await scanner(cancelledScope); const cancelledScans = new PrimaryAdmissionScanService(db, capability, cancelledAdmission, () => new Date(now));
+    await expect(cancelledScans.scan({ actor: { id: cancelledOperator.id, role: cancelledOperator.role }, organizerId: cancelledScope.organizer.id, eventId: cancelledScope.event.id, token: cancelled.token, requestId: "seat-admission-cancelled-scan" })).resolves.toMatchObject({ result: "VOIDED" });
+    await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: cancelledSeat.seat.id }, select: { status: true, admittedAt: true, cancellationKey: true } })).resolves.toEqual({ status: "CANCELLED", admittedAt: null, cancellationKey: "seat-admission-cancel" });
+    await expect(db.primaryEventGaZoneInventory.findUniqueOrThrow({ where: { id: cancelledSeat.ga.id }, select: { status: true, capacity: true, updatedAt: true } })).resolves.toEqual(gaBefore);
   });
 
   it("denies unassigned, stale-role, banned, cross-tenant, suspended, and platform-admin operators without evidence", async () => {
