@@ -13,6 +13,8 @@ type SourceGaZone = { id: string; code: string; capacity: number; status: Source
 type SourceLayout = { sections: Array<{ code: string; rows: Array<{ code: string; seats: SourceSeat[] }>; gaZones: SourceGaZone[] }> };
 type InventoryScope = { organizerId: string; eventId: string; layoutSnapshotId: string; priceTierId?: string };
 
+const orderByCode = <T extends { code: string }>(items: readonly T[]) => [...items].sort((left, right) => left.code.localeCompare(right.code, "en", { numeric: true, sensitivity: "base" }));
+
 export function snapshotVenueLayoutConfiguration(configuration: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
   if (configuration === null) return Prisma.JsonNull;
   return JSON.parse(JSON.stringify(configuration)) as Prisma.InputJsonValue;
@@ -24,7 +26,8 @@ export function snapshotVenueLayoutConfiguration(configuration: unknown): Prisma
  * accessibility copying deterministic and directly unit-testable.
  */
 export function materializeEventLayoutInventory(layout: SourceLayout, scope: InventoryScope) {
-  const seats = layout.sections.flatMap((section) => section.rows.flatMap((row) => row.seats.map((seat) => ({
+  const sections = orderByCode(layout.sections);
+  const seats = sections.flatMap((section) => orderByCode(section.rows).flatMap((row) => orderByCode(row.seats).map((seat) => ({
     ...scope,
     priceTierId: scope.priceTierId ?? null,
     venueSeatId: seat.id,
@@ -40,7 +43,7 @@ export function materializeEventLayoutInventory(layout: SourceLayout, scope: Inv
     blockedReason: seat.blockedReason,
     killedAt: seat.killedAt ? new Date(seat.killedAt) : null,
   }))));
-  const zones = layout.sections.flatMap((section) => section.gaZones.map((zone) => ({
+  const zones = sections.flatMap((section) => orderByCode(section.gaZones).map((zone) => ({
     ...scope,
     priceTierId: scope.priceTierId ?? null,
     venueGaZoneId: zone.id,
@@ -76,7 +79,7 @@ export class PrimaryEventLayoutService {
         }
         return { snapshot: existing, replayed: true };
       }
-      const layout = await tx.primaryVenueLayout.findFirst({ where: { id: input.venueLayoutId, organizerId: input.organizerId, status: "PUBLISHED" }, include: { sections: { include: { rows: { include: { seats: true }, orderBy: { sortOrder: "asc" } }, gaZones: true }, orderBy: { sortOrder: "asc" } } } });
+      const layout = await tx.primaryVenueLayout.findFirst({ where: { id: input.venueLayoutId, organizerId: input.organizerId, status: "PUBLISHED" }, include: { sections: { include: { rows: { include: { seats: true }, orderBy: { sortOrder: "asc" } }, gaZones: { orderBy: { code: "asc" } } }, orderBy: { sortOrder: "asc" } } } });
       if (!layout) throw new PrimaryAccessError("NOT_FOUND", 404);
       const snapshot = await tx.primaryEventLayoutSnapshot.create({ data: { organizerId: input.organizerId, eventId: input.eventId, venueLayoutId: layout.id, sourceLayoutName: layout.name, sourceLayoutVersion: layout.version, sourceConfigurationHash: layout.configurationHash, configurationJson: snapshotVenueLayoutConfiguration(layout.configurationJson) } });
       const ticketType = await tx.primaryTicketType.findFirst({

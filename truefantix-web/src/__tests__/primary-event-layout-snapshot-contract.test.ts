@@ -130,4 +130,27 @@ describe("event layout snapshot and inventory contract", () => {
     expect(first.seats).toEqual([expect.objectContaining({ venueSeatId: "venue-seat-1", sectionCode: "ORCH", rowCode: "A", priceTierId: "tier-1" })]);
     expect(first.zones).toEqual([expect.objectContaining({ venueGaZoneId: "venue-zone-1", sectionCode: "ORCH", zoneCode: "GA", priceTierId: "tier-1" })]);
   });
+
+  it("normalizes shuffled source geometry into one deterministic EventSeat and EventGA inventory order", () => {
+    const scope = { organizerId: "organizer-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", priceTierId: "tier-1" };
+    const ordered = {
+      sections: [
+        { code: "BALC", rows: [{ code: "A", seats: [{ id: "balc-a1", code: "1", label: "BA1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }], gaZones: [{ id: "balc-ga", code: "GA-2", capacity: 20, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] },
+        { code: "ORCH", rows: [{ code: "A", seats: [{ id: "orch-a1", code: "1", label: "OA1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "ACTIVE" as const, blockedReason: null, killedAt: null }, { id: "orch-a2", code: "2", label: "OA2", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }], gaZones: [{ id: "orch-ga", code: "GA-1", capacity: 10, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] },
+      ],
+    };
+    const shuffled = {
+      sections: [
+        { ...ordered.sections[1], rows: [{ ...ordered.sections[1].rows[0], seats: [...ordered.sections[1].rows[0].seats].reverse() }] },
+        ordered.sections[0],
+      ],
+    };
+
+    const first = materializeEventLayoutInventory(ordered, scope);
+    const second = materializeEventLayoutInventory(shuffled, scope);
+
+    expect(second).toEqual(first);
+    expect(first.seats.map((seat) => seat.venueSeatId)).toEqual(["balc-a1", "orch-a1", "orch-a2"]);
+    expect(first.zones.map((zone) => zone.venueGaZoneId)).toEqual(["balc-ga", "orch-ga"]);
+  });
 });
