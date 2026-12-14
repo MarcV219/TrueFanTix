@@ -136,6 +136,47 @@ describe("primary event layout inventory materialization", () => {
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueGaZoneId: "zone-1", zoneCode: "GA", capacity: 75, status: "AVAILABLE", layoutSnapshotId: "snapshot-1", priceTierId: "tier-1" })] });
   });
 
+  it("replays one committed seat and GA snapshot without regenerating inventory after source edits", async () => {
+    const sourceConfiguration = { name: "Replay Hall", sections: [{ code: "ORCH" }] };
+    const layout = {
+      id: "layout-1", name: "Replay Hall", version: 1, configurationHash: "c".repeat(64), configurationJson: sourceConfiguration,
+      sections: [{ code: "ORCH", rows: [{ code: "A", seats: [{ id: "seat-1", code: "1", label: "A1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }], gaZones: [{ id: "zone-1", code: "GA", capacity: 20, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }],
+    };
+    let snapshot: Record<string, unknown> | null = null;
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
+      primaryEventLayoutSnapshot: {
+        findUnique: jest.fn(() => snapshot),
+        create: jest.fn(({ data }) => {
+          snapshot = { id: "snapshot-1", ...data };
+          return snapshot;
+        }),
+      },
+      primaryVenueLayout: { findFirst: jest.fn((args) => args.select ? { version: 1, configurationHash: "c".repeat(64) } : layout) },
+      primaryTicketType: { findFirst: jest.fn().mockResolvedValue({ id: "ticket-1", name: "Regular", currency: "CAD", basePriceMinor: 5000 }) },
+      primaryEventPriceTier: { create: jest.fn().mockResolvedValue({ id: "tier-1" }) },
+      primaryEventSeatInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      primaryEventGaZoneInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventLayoutService(db as never, {} as never);
+    const input = { actor: { id: "user-1", role: "USER" as const }, organizerId: "org-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: "snapshot-replay" };
+
+    await expect(service.bindAndMaterialize(input)).resolves.toMatchObject({ replayed: false, seatCount: 1, gaZoneCount: 1, priceTierId: "tier-1" });
+    sourceConfiguration.name = "Mutated Hall";
+    layout.sections[0].rows[0].seats[0].label = "Changed";
+    layout.sections[0].gaZones[0].capacity = 999;
+    await expect(service.bindAndMaterialize(input)).resolves.toMatchObject({ replayed: true, snapshot: { id: "snapshot-1", sourceLayoutName: "Replay Hall", configurationJson: { name: "Replay Hall" } } });
+
+    expect(tx.primaryEventLayoutSnapshot.create).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventPriceTier.create).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ label: "A1", priceTierId: "tier-1" })] });
+    expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ capacity: 20, priceTierId: "tier-1" })] });
+  });
+
   it("rejects rebinding an immutable event snapshot to another layout", async () => {
     const existing = { id: "snapshot-1", eventId: "event-1", venueLayoutId: "layout-1" };
     const tx = {
