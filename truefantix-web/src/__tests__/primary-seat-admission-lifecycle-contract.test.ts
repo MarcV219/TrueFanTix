@@ -105,4 +105,12 @@ describe("paid event-seat admission lifecycle contract", () => {
     expect(tx.primaryEventSeatLifecycleLink.create).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
+
+  it("rejects a blank lifecycle request ID before opening an idempotency transaction", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.link({ ...input, requestId: "   " })).toThrow("SEAT_LIFECYCLE_REQUEST_REQUIRED");
+
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
 });

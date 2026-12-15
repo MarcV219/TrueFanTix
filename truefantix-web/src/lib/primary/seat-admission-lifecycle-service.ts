@@ -45,7 +45,9 @@ export class PrimaryEventSeatAdmissionLifecycleService {
   constructor(private readonly db: SeatLifecycleDb, private readonly capability: PrimaryPreflightCapability) {}
 
   link(input: LifecycleInput) {
-    const idempotencyKey = `${input.requestId}:event-seat-admission-linked`;
+    const requestId = input.requestId.trim();
+    if (!requestId) throw new PrimaryDomainError("SEAT_LIFECYCLE_REQUEST_REQUIRED");
+    const idempotencyKey = `${requestId}:event-seat-admission-linked`;
     const expected = identity(input);
     return this.db.$transaction(async (tx) => {
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
@@ -73,7 +75,7 @@ export class PrimaryEventSeatAdmissionLifecycleService {
         targetType: "PrimaryEventSeatLifecycleLink",
         targetId: link.id,
         after: expected,
-        requestId: input.requestId,
+        requestId,
         topic: "primary.event-seat.admission-linked",
         payload: expected,
         idempotencyKey,
