@@ -1,4 +1,4 @@
-import { PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
+import { assertActivePaymentSeatHold, PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
 
 const now = new Date("2026-12-12T12:00:00.000Z");
 const input = {
@@ -72,6 +72,20 @@ describe("primary payment seat-hold binding contract", () => {
     await expect(service.bind({ ...input, layoutSnapshotId: "snapshot-other" })).rejects.toThrow("PAYMENT_SEAT_HOLD_NOT_ACTIVE");
     await expect(service.bind({ ...input, holdToken: "hold-other" })).rejects.toThrow("PAYMENT_SEAT_HOLD_NOT_ACTIVE");
     expect(tx.primaryPaymentSeatHoldBinding.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a held seat when a checkout request changes organizer or event scope", async () => {
+    const heldScope = { organizerId: "organizer-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", holdToken: "hold-1" };
+    const reader = { primaryEventSeatInventory: { findMany: jest.fn().mockImplementation(async ({ where }: { where: typeof heldScope }) => (
+      where.organizerId === heldScope.organizerId
+      && where.eventId === heldScope.eventId
+      && where.layoutSnapshotId === heldScope.layoutSnapshotId
+      && where.holdToken === heldScope.holdToken ? [{ id: "seat-1" }] : []
+    )) } };
+
+    await expect(assertActivePaymentSeatHold(reader, { ...heldScope, seatIds: ["seat-1"], now })).resolves.toEqual([{ id: "seat-1" }]);
+    await expect(assertActivePaymentSeatHold(reader, { organizerId: "organizer-other", eventId: "event-1", layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1"], now })).rejects.toThrow("PAYMENT_SEAT_HOLD_NOT_ACTIVE");
+    await expect(assertActivePaymentSeatHold(reader, { organizerId: "organizer-1", eventId: "event-other", layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1"], now })).rejects.toThrow("PAYMENT_SEAT_HOLD_NOT_ACTIVE");
   });
 
   it.each([
