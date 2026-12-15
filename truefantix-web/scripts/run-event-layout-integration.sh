@@ -56,4 +56,4 @@ DATABASE_URL="$database_url" npx prisma migrate deploy
 
 echo "Running the event-layout PostgreSQL integration suite."
 PRIMARY_INTEGRATION_DATABASE_URL="$database_url" \
-  npx jest --runInBand --detectOpenHandles src/__tests__/primary-event-layout-service.integration.test.ts
+  npx jest --runInBand --detectOpenHandles src/__tests__/primary-event-layout-service.integration.test.ts src/__tests__/primary-event-seat-transfer-service.integration.test.ts

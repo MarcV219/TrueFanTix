@@ -131,6 +131,14 @@ if (!databaseUrl) {
       expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
       expect(await db.primaryEventSeatTransferHistory.count({ where: { eventSeatId: scope.seat.id } })).toBe(1);
       expect(await db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: scope.seat.id }, select: { version: true } })).toEqual({ version: 1 });
+      expect(await db.primaryEventSeatLifecycleLink.count({ where: { admissionTicketId: { in: [replacementA.ticket.id, replacementB.ticket.id] } } })).toBe(1);
+      expect(await db.primaryAdmissionTicket.findMany({
+        where: { id: { in: [replacementA.ticket.id, replacementB.ticket.id] } },
+        orderBy: { id: "asc" }, select: { id: true, status: true },
+      })).toEqual([
+        { id: [replacementA.ticket.id, replacementB.ticket.id].sort()[0], status: "ISSUED" },
+        { id: [replacementA.ticket.id, replacementB.ticket.id].sort()[1], status: "ISSUED" },
+      ]);
     });
   });
 }
