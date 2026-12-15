@@ -22,7 +22,7 @@ const holdQuantity = (value: number) => {
   return value;
 };
 const exactSeatIds = (value: readonly string[]) => {
-  if (value.length === 0 || value.some((seatId) => !seatId.trim())) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
+  if (value.length === 0 || value.some((seatId) => !seatId.trim() || seatId !== seatId.trim())) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
   if (new Set(value).size !== value.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
   return value;
 };

@@ -29,6 +29,8 @@ describe("primary event exact-seat holds", () => {
       .toThrow("DUPLICATE_SEAT_SELECTION");
     expect(() => service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: [" "], holdToken: "hold-1", expiresAt }))
       .toThrow("SEAT_SELECTION_REQUIRED");
+    expect(() => service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: [" seat-1 "], holdToken: "hold-1", expiresAt }))
+      .toThrow("SEAT_SELECTION_REQUIRED");
     expect(() => service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 0, holdToken: "hold-1", expiresAt }))
       .toThrow("INVALID_SEAT_QUANTITY");
     expect(db.$transaction).not.toHaveBeenCalled();
