@@ -111,6 +111,20 @@ if (!databaseUrl) {
       return { order, attempt };
     }
 
+    async function seedAdmissionTicket(scope: Awaited<ReturnType<typeof seedScope>>, suffix: string) {
+      const { order } = await seedPaidOrder(scope, suffix);
+      const line = await db.primaryOrderLine.create({ data: {
+        orderId: order.id, reservationId: order.reservationId, ticketTypeId: scope.ticketType.id, quantity: 1,
+        ticketTypeNameSnapshot: scope.ticketType.name, unitFaceValueMinor: 2500, faceValueSubtotalMinor: 2500, currency: "CAD",
+      } });
+      const ticket = await db.primaryAdmissionTicket.create({ data: {
+        organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: scope.user.id, reservationId: order.reservationId,
+        orderId: order.id, orderLineId: line.id, ticketTypeId: scope.ticketType.id, unitNumber: 1,
+        issuanceIdempotencyKey: `seat-integration-ticket-${suffix}-${runId}`,
+      } });
+      return { line, ticket };
+    }
+
     afterAll(async () => {
       await db.$disconnect();
       await pool.end();
@@ -430,6 +444,40 @@ if (!databaseUrl) {
       await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: soldSeat.id }, select: { status: true, cancellationKey: true } }))
         .resolves.toMatchObject({ status: "CANCELLED", cancellationKey: expect.stringMatching(new RegExp(`^cancel-[ab]-${runId}$`)) });
       expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-seat.cancelled" } })).toBe(1);
+    });
+
+    it("allows only one parallel durable lifecycle link for either unique EventSeat or admission-ticket identity", async () => {
+      const scope = await seedScope("lifecycle-link-race");
+      const layout = await seedLayout(scope.organizer.id, `Lifecycle link race ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `lifecycle-link-bind-${runId}`,
+      });
+      const seats = await db.primaryEventSeatInventory.findMany({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id }, orderBy: { seatCode: "asc" }, select: { id: true },
+      });
+      await db.primaryEventSeatInventory.updateMany({
+        where: { id: { in: seats.slice(0, 2).map((seat) => seat.id) } }, data: { status: "SOLD", blockedReason: null, killedAt: null },
+      });
+      const first = await seedAdmissionTicket(scope, "lifecycle-a");
+      const second = await seedAdmissionTicket(scope, "lifecycle-b");
+      const base = { organizerId: scope.organizer.id, eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id };
+
+      const sameSeat = await Promise.allSettled([
+        db.primaryEventSeatLifecycleLink.create({ data: { ...base, eventSeatId: seats[0].id, orderLineId: first.line.id, admissionTicketId: first.ticket.id } }),
+        db.primaryEventSeatLifecycleLink.create({ data: { ...base, eventSeatId: seats[0].id, orderLineId: second.line.id, admissionTicketId: second.ticket.id } }),
+      ]);
+      expect(sameSeat.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(await db.primaryEventSeatLifecycleLink.count({ where: { eventSeatId: seats[0].id } })).toBe(1);
+
+      const ticketWinner = sameSeat.find((result) => result.status === "fulfilled") as PromiseFulfilledResult<{ admissionTicketId: string }>;
+      const remainingTicket = ticketWinner.value.admissionTicketId === first.ticket.id ? second : first;
+      const sameTicket = await Promise.allSettled([
+        db.primaryEventSeatLifecycleLink.create({ data: { ...base, eventSeatId: seats[1].id, orderLineId: remainingTicket.line.id, admissionTicketId: remainingTicket.ticket.id } }),
+        db.primaryEventSeatLifecycleLink.create({ data: { ...base, eventSeatId: seats[2].id, orderLineId: remainingTicket.line.id, admissionTicketId: remainingTicket.ticket.id } }),
+      ]);
+      expect(sameTicket.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(await db.primaryEventSeatLifecycleLink.count({ where: { admissionTicketId: remainingTicket.ticket.id } })).toBe(1);
     });
   });
 }
