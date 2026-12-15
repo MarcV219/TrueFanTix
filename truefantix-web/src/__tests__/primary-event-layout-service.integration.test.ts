@@ -1,10 +1,13 @@
 /** @jest-environment node */
+import { generateKeyPairSync } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { createPrimaryAdmissionInternalCapability, PrimaryAdmissionService, requirePrimaryAdmissionTestConfig } from "@/lib/primary/admission-service";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
 import { assertActivePaymentSeatHold, PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
+import { PrimarySeatPurchaseFinalizationService } from "@/lib/primary/seat-purchase-finalization-service";
 import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
 import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
 import { PrimaryEventSeatAdmissionService } from "@/lib/primary/seat-admission-service";
@@ -32,6 +35,14 @@ if (!databaseUrl) {
     } as NodeJS.ProcessEnv);
     const pool = new Pool({ connectionString: databaseUrl });
     const db = new PrismaClient({ adapter: new PrismaPg(pool) });
+    const admissionKeys = generateKeyPairSync("ed25519");
+    const admissionConfig = requirePrimaryAdmissionTestConfig(capability, {
+      NODE_ENV: "test",
+      PRIMARY_ADMISSION_SIGNING_KEY_ID: "test_reserved_seat_finalization",
+      PRIMARY_ADMISSION_PRIVATE_KEY: admissionKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      PRIMARY_ADMISSION_PUBLIC_KEY: admissionKeys.publicKey.export({ type: "spki", format: "pem" }).toString(),
+    } as NodeJS.ProcessEnv);
+    const admissionInternal = createPrimaryAdmissionInternalCapability(capability);
     const service = new PrimaryEventLayoutService(db, capability);
     const venueService = new PrimaryVenueLayoutService(db, capability);
     const runId = `${process.pid}-${Date.now()}`;
@@ -378,6 +389,61 @@ if (!databaseUrl) {
         .resolves.toEqual({ status: "SOLD", holdToken: null, layoutSnapshotId: binding.snapshot.id });
       expect(await db.primaryPaymentSeatHoldBinding.count({ where: { paymentAttemptId: attempt.id } })).toBe(1);
       expect(await db.primaryOutboxMessage.count({ where: { idempotencyKey: `${input.requestId}:event-seats-sold` } })).toBe(1);
+    });
+
+    it("converges concurrent finalization retries with one parent request ID into one seat, admission, and lifecycle link", async () => {
+      const scope = await seedScope("finalization-request-race");
+      const layout = await seedLayout(scope.organizer.id, `Finalization request race ${runId}`);
+      const materialized = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `finalization-race-layout-${runId}`,
+      });
+      const eventSeat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: materialized.snapshot.id, status: "AVAILABLE" }, select: { id: true },
+      });
+      const now = new Date();
+      const holdToken = `finalization-race-hold-${runId}`;
+      await new PrimaryEventSeatHoldService(db as never, () => now).createExactHold({
+        eventId: scope.event.id, layoutSnapshotId: materialized.snapshot.id, seatIds: [eventSeat.id], holdToken,
+        expiresAt: new Date(now.getTime() + 60_000),
+      });
+      const { order, attempt } = await seedPaidOrder(scope, "finalization-request-race");
+      await db.primaryOrderLine.create({ data: {
+        orderId: order.id, reservationId: order.reservationId, ticketTypeId: scope.ticketType.id, quantity: 1,
+        ticketTypeNameSnapshot: scope.ticketType.name, unitFaceValueMinor: 2500, faceValueSubtotalMinor: 2500, currency: "CAD",
+      } });
+      await new PrimaryPaymentSeatHoldBindingService(db as never).bind({
+        paymentAttemptId: attempt.id, organizerId: scope.organizer.id, eventId: scope.event.id, buyerUserId: scope.user.id,
+        layoutSnapshotId: materialized.snapshot.id, holdToken, seatIds: [eventSeat.id], now,
+      });
+      const input = {
+        internalCapability: admissionInternal, actorUserId: scope.user.id, organizerId: scope.organizer.id, eventId: scope.event.id,
+        layoutSnapshotId: materialized.snapshot.id, orderId: order.id, paymentAttemptId: attempt.id, seatIds: [eventSeat.id],
+        holdToken, requestId: `finalization-parent-request-${runId}`,
+      };
+      const finalizer = () => new PrimarySeatPurchaseFinalizationService(
+        new PrimaryEventSeatPaymentService(db as never, capability, () => now),
+        new PrimaryAdmissionService(db, capability, admissionConfig, () => now),
+        new PrimaryEventSeatAdmissionLifecycleService(db as never, capability),
+      );
+
+      const raced = await Promise.allSettled([finalizer().finalize(input), finalizer().finalize(input)]);
+      const completed = raced.filter((result): result is PromiseFulfilledResult<Awaited<ReturnType<ReturnType<typeof finalizer>["finalize"]>>> => result.status === "fulfilled");
+      expect(completed).toHaveLength(2);
+      expect(completed.filter((result) => result.value.payment.replayed)).toHaveLength(1);
+
+      await expect(finalizer().finalize(input)).resolves.toMatchObject({
+        payment: { replayed: true, soldCount: 1 },
+        issued: [{ ticket: { orderId: order.id } }],
+        links: [{ eventSeatId: eventSeat.id, replayed: true }],
+      });
+      await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: eventSeat.id }, select: { status: true, version: true, holdToken: true } }))
+        .resolves.toEqual({ status: "SOLD", version: 2, holdToken: null });
+      expect(await db.primaryAdmissionTicket.count({ where: { orderId: order.id } })).toBe(1);
+      expect(await db.primaryEventSeatLifecycleLink.count({ where: { eventSeatId: eventSeat.id } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { idempotencyKey: `${input.requestId}:seat-finalization:event-seats-sold` } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { idempotencyKey: `${input.requestId}:admission-issuance:1:admission_issued` } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { idempotencyKey: `${input.requestId}:seat-admission-link:${eventSeat.id}:event-seat-admission-linked` } })).toBe(1);
     });
 
     it("fails closed when a hold expires after checkout preflight but before payment-binding persistence", async () => {

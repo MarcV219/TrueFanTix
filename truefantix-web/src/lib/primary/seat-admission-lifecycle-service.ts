@@ -53,7 +53,8 @@ export class PrimaryEventSeatAdmissionLifecycleService {
     return this.db.$transaction(async (tx) => {
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
       if (replay) {
-        if (JSON.stringify(replay.payloadJson) !== JSON.stringify(expected)) throw new PrimaryDomainError("SEAT_LIFECYCLE_IDEMPOTENCY_CONFLICT");
+        const replayed = replay.payloadJson as Partial<LifecycleInput>;
+        if (replayed.organizerId !== expected.organizerId || replayed.eventId !== expected.eventId || replayed.layoutSnapshotId !== expected.layoutSnapshotId || replayed.buyerUserId !== expected.buyerUserId || replayed.orderId !== expected.orderId || replayed.orderLineId !== expected.orderLineId || replayed.eventSeatId !== expected.eventSeatId || replayed.admissionTicketId !== expected.admissionTicketId) throw new PrimaryDomainError("SEAT_LIFECYCLE_IDEMPOTENCY_CONFLICT");
         return { ...expected, replayed: true };
       }
       const order = await tx.primaryOrder.findFirst({ where: { id: input.orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.buyerUserId, status: "PAID" }, select: { id: true } });
