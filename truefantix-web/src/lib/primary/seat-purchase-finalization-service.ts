@@ -40,6 +40,8 @@ export class PrimarySeatPurchaseFinalizationService {
     holdToken: string;
     requestId: string;
   }) {
+    const requestId = input.requestId.trim();
+    if (!requestId) throw new PrimaryDomainError("SEAT_FINALIZATION_REQUEST_REQUIRED");
     const payment = await this.holds.finalizeHeldSeats({
       actorUserId: input.actorUserId,
       organizerId: input.organizerId,
@@ -49,14 +51,14 @@ export class PrimarySeatPurchaseFinalizationService {
       paymentAttemptId: input.paymentAttemptId,
       seatIds: input.seatIds,
       holdToken: input.holdToken,
-      requestId: `${input.requestId}:seat-finalization`,
+      requestId: `${requestId}:seat-finalization`,
     });
     const issued = await this.admissions.issue({
       internalCapability: input.internalCapability,
       organizerId: input.organizerId,
       eventId: input.eventId,
       orderId: input.orderId,
-      idempotencyKey: `${input.requestId}:admission-issuance`,
+      idempotencyKey: `${requestId}:admission-issuance`,
     });
     if (issued.length !== payment.seatIds.length) throw new PrimaryDomainError("SEAT_ADMISSION_TICKET_COUNT_MISMATCH");
 
@@ -72,7 +74,7 @@ export class PrimarySeatPurchaseFinalizationService {
         orderLineId: admission.ticket.orderLineId,
         eventSeatId,
         admissionTicketId: admission.ticket.id,
-        requestId: `${input.requestId}:seat-admission-link:${eventSeatId}`,
+        requestId: `${requestId}:seat-admission-link:${eventSeatId}`,
       }));
     }
     return { payment, issued, links };

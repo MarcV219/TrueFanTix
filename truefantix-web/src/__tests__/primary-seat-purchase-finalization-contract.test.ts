@@ -60,4 +60,14 @@ describe("seat purchase finalization workflow", () => {
 
     expect(lifecycleLinks.link).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects a blank parent request ID before payment, admission, or lifecycle work", async () => {
+    const { holds, admissions, lifecycleLinks, service } = fixture();
+
+    await expect(service.finalize({ ...input, requestId: "   " })).rejects.toThrow("SEAT_FINALIZATION_REQUEST_REQUIRED");
+
+    expect(holds.finalizeHeldSeats).not.toHaveBeenCalled();
+    expect(admissions.issue).not.toHaveBeenCalled();
+    expect(lifecycleLinks.link).not.toHaveBeenCalled();
+  });
 });
