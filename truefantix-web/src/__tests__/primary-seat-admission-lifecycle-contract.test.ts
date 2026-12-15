@@ -44,6 +44,8 @@ describe("paid event-seat admission lifecycle contract", () => {
       id: "ticket-1", orderId: "order-1", orderLineId: "line-1", status: "ISSUED",
     }), select: { id: true } });
     expect(tx.primaryEventSeatLifecycleLink.create).toHaveBeenCalledWith({ data: expect.objectContaining({ eventSeatId: "seat-1", admissionTicketId: "ticket-1" }) });
+    expect(tx.primaryEventSeatLifecycleLink.create).toHaveBeenCalledWith({ data: expect.not.objectContaining({ buyerUserId: expect.anything() }) });
+    expect(tx.primaryEventSeatLifecycleLink.create).toHaveBeenCalledWith({ data: expect.not.objectContaining({ orderId: expect.anything() }) });
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEAT_ADMISSION_LINKED" }));
   });
 

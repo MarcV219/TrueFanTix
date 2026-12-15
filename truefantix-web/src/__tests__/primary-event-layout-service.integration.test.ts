@@ -7,6 +7,7 @@ import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
 import { assertActivePaymentSeatHold, PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
 import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
 import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
+import { PrimaryEventSeatAdmissionLifecycleService } from "@/lib/primary/seat-admission-lifecycle-service";
 import { PrimaryEventSeatHoldService } from "@/lib/primary/seat-hold-service";
 import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 
@@ -122,7 +123,7 @@ if (!databaseUrl) {
         orderId: order.id, orderLineId: line.id, ticketTypeId: scope.ticketType.id, unitNumber: 1,
         issuanceIdempotencyKey: `seat-integration-ticket-${suffix}-${runId}`,
       } });
-      return { line, ticket };
+      return { order, line, ticket };
     }
 
     afterAll(async () => {
@@ -478,6 +479,35 @@ if (!databaseUrl) {
       ]);
       expect(sameTicket.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       expect(await db.primaryEventSeatLifecycleLink.count({ where: { admissionTicketId: remainingTicket.ticket.id } })).toBe(1);
+    });
+
+    it("allows only one concurrent admission lifecycle service link for the same sold seat", async () => {
+      const scope = await seedScope("lifecycle-service-race");
+      const layout = await seedLayout(scope.organizer.id, `Lifecycle service race ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `lifecycle-service-bind-${runId}`,
+      });
+      const seat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "AVAILABLE" }, select: { id: true },
+      });
+      await db.primaryEventSeatInventory.update({ where: { id: seat.id }, data: { status: "SOLD", blockedReason: null, killedAt: null } });
+      const [first, second] = await Promise.all([
+        seedAdmissionTicket(scope, "lifecycle-service-a"),
+        seedAdmissionTicket(scope, "lifecycle-service-b"),
+      ]);
+      const lifecycle = new PrimaryEventSeatAdmissionLifecycleService(db as never, capability);
+      const base = { organizerId: scope.organizer.id, eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, buyerUserId: scope.user.id, eventSeatId: seat.id };
+      const results = await Promise.allSettled([
+        lifecycle.link({ ...base, orderId: first.order.id, orderLineId: first.line.id, admissionTicketId: first.ticket.id, requestId: `lifecycle-service-a-${runId}` }),
+        lifecycle.link({ ...base, orderId: second.order.id, orderLineId: second.line.id, admissionTicketId: second.ticket.id, requestId: `lifecycle-service-b-${runId}` }),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      expect(await db.primaryEventSeatLifecycleLink.count({ where: { eventSeatId: seat.id } })).toBe(1);
+      expect(await db.primaryAuditEvent.count({ where: { eventId: scope.event.id, action: "EVENT_SEAT_ADMISSION_LINKED" } })).toBe(1);
+      expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-seat.admission-linked" } })).toBe(1);
     });
   });
 }

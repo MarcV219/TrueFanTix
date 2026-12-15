@@ -49,6 +49,7 @@ export class PrimaryEventSeatAdmissionLifecycleService {
     if (!requestId) throw new PrimaryDomainError("SEAT_LIFECYCLE_REQUEST_REQUIRED");
     const idempotencyKey = `${requestId}:event-seat-admission-linked`;
     const expected = identity(input);
+    const { buyerUserId: _buyerUserId, orderId: _orderId, ...linkData } = expected;
     return this.db.$transaction(async (tx) => {
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
       if (replay) {
@@ -66,7 +67,7 @@ export class PrimaryEventSeatAdmissionLifecycleService {
         tx.primaryEventSeatLifecycleLink.findUnique({ where: { admissionTicketId: input.admissionTicketId }, select: { id: true } }),
       ]);
       if (existingSeat || existingTicket) throw new PrimaryDomainError("SEAT_LIFECYCLE_ALREADY_LINKED");
-      const link = await tx.primaryEventSeatLifecycleLink.create({ data: expected });
+      const link = await tx.primaryEventSeatLifecycleLink.create({ data: linkData });
       await recordPrimaryAuditAndOutbox(this.capability, tx as never, {
         organizerId: input.organizerId,
         eventId: input.eventId,
