@@ -7,6 +7,7 @@ import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
 import { assertActivePaymentSeatHold, PrimaryPaymentSeatHoldBindingService } from "@/lib/primary/payment-seat-hold-binding-service";
 import { PrimaryEventSeatPaymentService } from "@/lib/primary/seat-payment-service";
 import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
+import { PrimaryEventSeatAdmissionService } from "@/lib/primary/seat-admission-service";
 import { PrimaryEventSeatAdmissionLifecycleService } from "@/lib/primary/seat-admission-lifecycle-service";
 import { PrimaryEventSeatHoldService } from "@/lib/primary/seat-hold-service";
 import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
@@ -445,6 +446,33 @@ if (!databaseUrl) {
       await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: soldSeat.id }, select: { status: true, cancellationKey: true } }))
         .resolves.toMatchObject({ status: "CANCELLED", cancellationKey: expect.stringMatching(new RegExp(`^cancel-[ab]-${runId}$`)) });
       expect(await db.primaryOutboxMessage.count({ where: { organizerId: scope.organizer.id, topic: "primary.event-seat.cancelled" } })).toBe(1);
+    });
+
+    it("allows only one concurrent admission or cancellation transition for the same sold seat", async () => {
+      const scope = await seedScope("admission-cancellation-race");
+      const layout = await seedLayout(scope.organizer.id, `Admission cancellation race ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `admission-cancellation-bind-${runId}`,
+      });
+      const seat = await db.primaryEventSeatInventory.findFirstOrThrow({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "AVAILABLE" }, select: { id: true },
+      });
+      await db.primaryEventSeatInventory.update({ where: { id: seat.id }, data: { status: "SOLD", blockedReason: null, killedAt: null } });
+      const now = new Date();
+      const admission = new PrimaryEventSeatAdmissionService(db as never, capability, () => now);
+      const cancellation = new PrimaryEventSeatCancellationService(db as never, capability, () => now);
+      const results = await Promise.allSettled([
+        admission.admitSoldSeats({ actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id, eventId: scope.event.id, seatIds: [seat.id], requestId: `admission-race-${runId}` }),
+        cancellation.cancelSoldSeats({ actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id, eventId: scope.event.id, seatIds: [seat.id], cancellationKey: `cancel-race-${runId}`, requestId: `cancel-race-${runId}` }),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      const finalSeat = await db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: seat.id }, select: { status: true, admittedAt: true, cancellationKey: true, version: true } });
+      expect(finalSeat).toEqual(expect.objectContaining({ version: 1 }));
+      expect((finalSeat.status === "CANCELLED" && finalSeat.admittedAt === null) || (finalSeat.status === "SOLD" && finalSeat.admittedAt instanceof Date)).toBe(true);
+      expect(await db.primaryAuditEvent.count({ where: { eventId: scope.event.id, action: { in: ["EVENT_SEATS_ADMITTED", "EVENT_SEATS_CANCELLED"] } } })).toBe(1);
     });
 
     it("allows only one parallel durable lifecycle link for either unique EventSeat or admission-ticket identity", async () => {
