@@ -27,6 +27,7 @@ export default function BuyerVenueMap({ seats }: Props) {
   const [accessibleOnly, setAccessibleOnly] = useState(false);
   const [companionOnly, setCompanionOnly] = useState(false);
   const [aisleOnly, setAisleOnly] = useState(false);
+  const [hideObstructed, setHideObstructed] = useState(false);
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bestAvailableQuantity, setBestAvailableQuantity] = useState(1);
@@ -34,7 +35,8 @@ export default function BuyerVenueMap({ seats }: Props) {
     (showUnavailable || seat.status === "AVAILABLE")
     && (!accessibleOnly || seat.accessibility)
     && (!companionOnly || seat.companionAllowed)
-    && (!aisleOnly || seat.isAisle)), [accessibleOnly, aisleOnly, companionOnly, seats, showUnavailable]);
+    && (!aisleOnly || seat.isAisle)
+    && (!hideObstructed || !seat.obstructedView)), [accessibleOnly, aisleOnly, companionOnly, hideObstructed, seats, showUnavailable]);
   const rows = useMemo(() => {
     const grouped = new Map<string, BuyerVenueSeat[]>();
     for (const seat of visibleSeats) {
@@ -63,6 +65,7 @@ export default function BuyerVenueMap({ seats }: Props) {
       <label className="flex items-center gap-2"><input type="checkbox" checked={accessibleOnly} onChange={(event) => setAccessibleOnly(event.target.checked)} />Accessible seats</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={companionOnly} onChange={(event) => setCompanionOnly(event.target.checked)} />Companion seating</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={aisleOnly} onChange={(event) => setAisleOnly(event.target.checked)} />Aisle seats</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={hideObstructed} onChange={(event) => setHideObstructed(event.target.checked)} />Hide obstructed-view seats</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={showUnavailable} onChange={(event) => setShowUnavailable(event.target.checked)} />Show unavailable</label>
     </fieldset>
     <p className="mt-3 text-xs text-slate-600" role="status">{visibleSeats.length} seat(s) shown</p>

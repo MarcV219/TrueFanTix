@@ -96,4 +96,21 @@ describe("buyer venue map", () => {
     await user.click(screen.getByRole("checkbox", { name: "Accessible seats" }));
     expect(screen.getByRole("status")).toHaveTextContent("1 seat(s) shown");
   });
+
+  it("lets buyers hide obstructed-view inventory without changing unavailable-seat safeguards", async () => {
+    const user = userEvent.setup();
+    render(<BuyerVenueMap seats={[
+      ...seats,
+      { id: "c1", sectionCode: "ORCH", rowCode: "C", label: "C1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: true, status: "AVAILABLE" as const },
+      { id: "c2", sectionCode: "ORCH", rowCode: "C", label: "C2", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "HELD" as const },
+    ]} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("3 seat(s) shown");
+    await user.click(screen.getByRole("checkbox", { name: "Hide obstructed-view seats" }));
+    expect(screen.getByRole("status")).toHaveTextContent("2 seat(s) shown");
+    expect(screen.queryByRole("button", { name: /C1 · available · obstructed view/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Show unavailable" }));
+    expect(screen.getByRole("button", { name: /C2 · held/ })).toBeDisabled();
+  });
 });
