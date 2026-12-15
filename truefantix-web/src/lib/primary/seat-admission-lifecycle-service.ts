@@ -59,8 +59,11 @@ export class PrimaryEventSeatAdmissionLifecycleService {
       if (!seat) throw new PrimaryDomainError("SEAT_LIFECYCLE_SEAT_NOT_SOLD");
       const ticket = await tx.primaryAdmissionTicket.findFirst({ where: { id: input.admissionTicketId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.buyerUserId, orderId: input.orderId, orderLineId: input.orderLineId, status: "ISSUED" }, select: { id: true } });
       if (!ticket) throw new PrimaryDomainError("SEAT_LIFECYCLE_TICKET_MISMATCH");
-      const existing = await tx.primaryEventSeatLifecycleLink.findUnique({ where: { eventSeatId: input.eventSeatId }, select: { id: true } });
-      if (existing) throw new PrimaryDomainError("SEAT_LIFECYCLE_ALREADY_LINKED");
+      const [existingSeat, existingTicket] = await Promise.all([
+        tx.primaryEventSeatLifecycleLink.findUnique({ where: { eventSeatId: input.eventSeatId }, select: { id: true } }),
+        tx.primaryEventSeatLifecycleLink.findUnique({ where: { admissionTicketId: input.admissionTicketId }, select: { id: true } }),
+      ]);
+      if (existingSeat || existingTicket) throw new PrimaryDomainError("SEAT_LIFECYCLE_ALREADY_LINKED");
       const link = await tx.primaryEventSeatLifecycleLink.create({ data: expected });
       await recordPrimaryAuditAndOutbox(this.capability, tx as never, {
         organizerId: input.organizerId,
