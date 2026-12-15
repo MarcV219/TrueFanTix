@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useMemo, useRef, useState } from "react";
 
 type OrganizerOption = { id: string; displayName: string; status: string };
 type SeatFlags = { accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean };
@@ -68,6 +68,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   const [bindEventId, setBindEventId] = useState("");
   const [layoutNotice, setLayoutNotice] = useState("");
   const [layoutLoadState, setLayoutLoadState] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
+  const layoutLoadRequest = useRef(0);
   const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
   const selectedSeatIndex = Number(selectedSeat.slice(1)) - 1;
   const selectedFlags = seatFlags[selectedSeat] ?? defaultSeatFlags(selectedRowIndex, selectedSeatIndex, rows[selectedRowIndex] ?? 0);
@@ -107,6 +108,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   }
 
   function changeOrganizer(nextOrganizerId: string) {
+    layoutLoadRequest.current += 1;
     setOrganizerId(nextOrganizerId);
     setLayouts([]);
     setSelectedLayoutId("");
@@ -126,11 +128,13 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   }
 
   async function loadLayouts() {
+    const requestId = ++layoutLoadRequest.current;
     setLayoutLoadState("loading");
     setLayoutNotice("");
     try {
       const response = await fetch("/api/staging/primary/layouts", { cache: "no-store" });
       const body = await response.json();
+      if (requestId !== layoutLoadRequest.current) return;
       if (!response.ok) {
         setLayoutLoadState("error");
         return setLayoutNotice(body.error ?? "Unable to load layout drafts.");
@@ -140,6 +144,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
       setLayoutLoadState(visible.length === 0 ? "empty" : "ready");
       setLayoutNotice(`${visible.length} layout(s) loaded.`);
     } catch {
+      if (requestId !== layoutLoadRequest.current) return;
       setLayoutLoadState("error");
       setLayoutNotice("Unable to load layout drafts.");
     }
