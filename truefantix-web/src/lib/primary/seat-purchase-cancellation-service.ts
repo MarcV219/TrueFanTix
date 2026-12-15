@@ -31,6 +31,8 @@ export class PrimarySeatPurchaseCancellationService {
   }) {
     const orderId = input.orderId.trim();
     if (!orderId) throw new PrimaryDomainError("SEAT_CANCELLATION_ORDER_REQUIRED");
+    const requestId = input.requestId.trim();
+    if (!requestId) throw new PrimaryDomainError("SEAT_CANCELLATION_REQUEST_REQUIRED");
     const order = await this.orders.requirePaidOrder({ organizerId: input.organizerId, eventId: input.eventId, orderId });
     if (order.id !== orderId) throw new PrimaryDomainError("SEAT_CANCELLATION_ORDER_MISMATCH");
     const cancellation = await this.seats.cancelSoldSeats({
@@ -40,7 +42,7 @@ export class PrimarySeatPurchaseCancellationService {
       seatIds: input.seatIds,
       cancellationKey: input.cancellationKey,
       refundId: input.refundId,
-      requestId: `${input.requestId}:event-seats-cancelled`,
+      requestId: `${requestId}:event-seats-cancelled`,
     });
     return { orderId, cancellation };
   }

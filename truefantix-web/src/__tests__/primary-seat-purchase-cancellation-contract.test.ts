@@ -29,4 +29,15 @@ describe("paid order seat cancellation workflow", () => {
     await expect(service.cancelPaidOrderSeats(input)).rejects.toThrow("ORDER_NOT_PAID");
     expect(seats.cancelSoldSeats).not.toHaveBeenCalled();
   });
+
+  it("rejects a blank parent request ID before order verification or seat cancellation", async () => {
+    const orders = { requirePaidOrder: jest.fn() };
+    const seats = { cancelSoldSeats: jest.fn() };
+    const service = new PrimarySeatPurchaseCancellationService(orders, seats);
+
+    await expect(service.cancelPaidOrderSeats({ ...input, requestId: "   " })).rejects.toThrow("SEAT_CANCELLATION_REQUEST_REQUIRED");
+
+    expect(orders.requirePaidOrder).not.toHaveBeenCalled();
+    expect(seats.cancelSoldSeats).not.toHaveBeenCalled();
+  });
 });
