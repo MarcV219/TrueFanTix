@@ -72,6 +72,16 @@ describe("paid event-seat admission lifecycle contract", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("rejects an already-linked sold seat before creating a second ticket lifecycle link", async () => {
+    const { tx, service } = fixture();
+    tx.primaryEventSeatLifecycleLink.findUnique.mockResolvedValue({ id: "existing-link" });
+
+    await expect(service.link({ ...input, admissionTicketId: "ticket-2" })).rejects.toThrow("SEAT_LIFECYCLE_ALREADY_LINKED");
+
+    expect(tx.primaryEventSeatLifecycleLink.create).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it("fails closed when an idempotent replay changes ticket scope", async () => {
     const { tx, service } = fixture();
     const { requestId: _requestId, ...payload } = input;
