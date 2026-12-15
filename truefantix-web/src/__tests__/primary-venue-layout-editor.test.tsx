@@ -4,6 +4,18 @@ import userEvent from "@testing-library/user-event";
 import VenueLayoutEditor from "@/components/primary/venue-layout-editor";
 
 describe("venue layout editor", () => {
+  it("moves a selected seat from a removed row to the nearest surviving row", async () => {
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.click(screen.getByLabelText("Edit seat B8"));
+    expect(screen.getByText("Seat B8 settings")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove last row" }));
+
+    expect(screen.getByText("Seat A8 settings")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Edit seat B8")).not.toBeInTheDocument();
+  });
+
   it("adds a visible reserved row and submits the matching draft layout", async () => {
     const onCreate = jest.fn().mockResolvedValue(true);
     const user = userEvent.setup();

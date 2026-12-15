@@ -127,6 +127,19 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
     });
   }
 
+  function removeLastRow() {
+    setRows((current) => {
+      const next = current.slice(0, -1);
+      const selectedRow = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
+      if (selectedRow >= next.length) {
+        const rowIndex = next.length - 1;
+        const seatNumber = Math.min(Number(selectedSeat.slice(1)), next[rowIndex]);
+        setSelectedSeat(`${rowCode(rowIndex)}${seatNumber}`);
+      }
+      return next;
+    });
+  }
+
   async function loadLayouts() {
     const requestId = ++layoutLoadRequest.current;
     setLayoutLoadState("loading");
@@ -254,7 +267,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
       </section>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={secondaryButtonClass} disabled={busy || rows.length >= 26} onClick={() => setRows((current) => [...current, 8])}>Add row</button>
-        <button type="button" className={secondaryButtonClass} disabled={busy || rows.length <= 1} onClick={() => setRows((current) => current.slice(0, -1))}>Remove last row</button>
+        <button type="button" className={secondaryButtonClass} disabled={busy || rows.length <= 1} onClick={removeLastRow}>Remove last row</button>
         <button className={buttonClass} disabled={busy || !organizerId || !name.trim()}>Create layout draft</button>
       </div>
     </form>
