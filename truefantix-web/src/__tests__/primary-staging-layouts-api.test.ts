@@ -335,8 +335,8 @@ describe("primary staging layouts route guards", () => {
     expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ label: "A1", priceTierId: "tier-1" })] });
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ capacity: 40, priceTierId: "tier-1" })] });
     expect(snapshot).toMatchObject({ sourceLayoutName: "Staging Hall", configurationJson: { name: "Staging Hall", sections: [{ code: "ORCH" }] } });
-    expect(priceTiers).toEqual([expect.objectContaining({ id: "tier-1", layoutSnapshotId: "snapshot-1", ticketTypeId: "ticket-1", faceValueMinor: 5000 })]);
-    expect(eventSeats).toEqual([expect.objectContaining({ layoutSnapshotId: "snapshot-1", venueSeatId: "venue-seat-1", label: "A1", priceTierId: "tier-1" })]);
-    expect(eventGaZones).toEqual([expect.objectContaining({ layoutSnapshotId: "snapshot-1", venueGaZoneId: "venue-zone-1", capacity: 40, priceTierId: "tier-1" })]);
+    expect(priceTiers).toEqual([expect.objectContaining({ id: "tier-1", layoutSnapshotId: "snapshot-1", ticketTypeId: "ticket-1", code: "DEFAULT", name: "Reserved", currency: "CAD", faceValueMinor: 5000 })]);
+    expect(eventSeats).toEqual([expect.objectContaining({ layoutSnapshotId: "snapshot-1", venueSeatId: "venue-seat-1", sectionCode: "ORCH", rowCode: "A", seatCode: "1", label: "A1", status: "AVAILABLE", priceTierId: "tier-1" })]);
+    expect(eventGaZones).toEqual([expect.objectContaining({ layoutSnapshotId: "snapshot-1", venueGaZoneId: "venue-zone-1", sectionCode: "ORCH", zoneCode: "GA", capacity: 40, status: "AVAILABLE", priceTierId: "tier-1" })]);
   });
 });
