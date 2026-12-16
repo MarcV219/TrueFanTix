@@ -32,6 +32,9 @@ export default function BuyerVenueMap({ seats }: Props) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bestAvailableQuantity, setBestAvailableQuantity] = useState(1);
   useEffect(() => {
+    if (selection && !selection.selection) setSelectedIds([]);
+  }, [selection, selection?.selection]);
+  useEffect(() => {
     const nextSelectedIds = selectedIds.filter((id) => seats.some((seat) => seat.id === id && seat.status === "AVAILABLE"));
     if (nextSelectedIds.length === selectedIds.length) return;
     setSelectedIds(nextSelectedIds);
@@ -56,11 +59,9 @@ export default function BuyerVenueMap({ seats }: Props) {
 
   function toggleSeat(seat: BuyerVenueSeat) {
     if (seat.status !== "AVAILABLE") return;
-    setSelectedIds((current) => {
-      const next = current.includes(seat.id) ? current.filter((id) => id !== seat.id) : [...current, seat.id];
-      selection?.setSeatIds(next);
-      return next;
-    });
+    const nextSelectedIds = selectedIds.includes(seat.id) ? selectedIds.filter((id) => id !== seat.id) : [...selectedIds, seat.id];
+    setSelectedIds(nextSelectedIds);
+    selection?.setSeatIds(nextSelectedIds);
   }
 
   return <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50/30 p-5" aria-label="Buyer venue map">

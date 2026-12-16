@@ -43,6 +43,26 @@ describe("buyer venue map", () => {
     expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":{"layoutSnapshotId":"snapshot-1","seatIds":["a1"]},"best":null}');
   });
 
+  it("clears snapshot-bound pressed seat controls and checkout selection when the layout snapshot changes", async () => {
+    function SelectionBoundary() {
+      const selection = useBuyerSeatSelection();
+      return <output data-testid="selection">{JSON.stringify({ exact: selection?.selection, best: selection?.bestAvailableSelection })}</output>;
+    }
+
+    const user = userEvent.setup();
+    const { rerender } = render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={seats} /><SelectionBoundary /></BuyerSeatSelectionProvider>);
+    const selectedSeat = screen.getByRole("button", { name: /A1 · available/ });
+    await user.click(selectedSeat);
+    expect(selectedSeat).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":{"layoutSnapshotId":"snapshot-1","seatIds":["a1"]},"best":null}');
+
+    rerender(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-2"><BuyerVenueMap seats={seats} /><SelectionBoundary /></BuyerSeatSelectionProvider>);
+
+    await waitFor(() => expect(selectedSeat).toHaveAttribute("aria-pressed", "false"));
+    expect(screen.getByText("0 selected")).toBeInTheDocument();
+    expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":null,"best":null}');
+  });
+
   it("clears a selected seat from the map and checkout boundary when a refresh marks it held", async () => {
     function SelectionBoundary() {
       const selection = useBuyerSeatSelection();
