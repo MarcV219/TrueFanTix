@@ -306,6 +306,54 @@ if (!databaseUrl) {
         .resolves.toMatchObject({ status: "HELD", holdToken: expect.stringMatching(new RegExp(`^race-[ab]-${runId}$`)), version: 1 });
     });
 
+    it("rolls back an earlier exact seat when a competing hold invalidates a later versioned seat", async () => {
+      const scope = await seedScope("hold-partial-rollback");
+      const layout = await seedLayout(scope.organizer.id, `Hold partial rollback ${runId}`);
+      const binding = await service.bindAndMaterialize({
+        actor: { id: scope.user.id, role: scope.user.role }, organizerId: scope.organizer.id,
+        eventId: scope.event.id, venueLayoutId: layout.id, requestId: `layout-hold-partial-rollback-${runId}`,
+      });
+      await db.primaryEventSeatInventory.updateMany({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id },
+        data: { status: "AVAILABLE", blockedReason: null, killedAt: null },
+      });
+      const seats = await db.primaryEventSeatInventory.findMany({
+        where: { eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, status: "AVAILABLE" }, orderBy: { seatCode: "asc" }, select: { id: true },
+      });
+      let observed!: () => void;
+      let resume!: () => void;
+      const observedSeats = new Promise<void>((resolve) => { observed = resolve; });
+      const resumeStaleHold = new Promise<void>((resolve) => { resume = resolve; });
+      const staleDb = {
+        $transaction: (callback: (tx: { primaryEventSeatInventory: { findMany(args: object): Promise<unknown>; updateMany(args: object): Promise<unknown> } }) => Promise<unknown>, options: { isolationLevel: "Serializable" }) => db.$transaction(async (tx) => callback({ primaryEventSeatInventory: {
+          findMany: async (args) => {
+            const inventory = await tx.primaryEventSeatInventory.findMany(args as never);
+            observed();
+            await resumeStaleHold;
+            return inventory;
+          },
+          updateMany: (args) => tx.primaryEventSeatInventory.updateMany(args as never),
+        } }), options),
+      };
+      const expiresAt = new Date(Date.now() + 60_000);
+      const staleHold = new PrimaryEventSeatHoldService(staleDb as never).createExactHold({
+        eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, seatIds: [seats[0].id, seats[1].id], holdToken: `stale-${runId}`, expiresAt,
+      });
+      await observedSeats;
+      const competingHold = new PrimaryEventSeatHoldService(db as never).createExactHold({
+        eventId: scope.event.id, layoutSnapshotId: binding.snapshot.id, seatIds: [seats[1].id], holdToken: `winner-${runId}`, expiresAt,
+      });
+      await expect(competingHold).resolves.toMatchObject({ seatIds: [seats[1].id] });
+      resume();
+      await expect(staleHold).rejects.toBeDefined();
+
+      await expect(db.primaryEventSeatInventory.findMany({ where: { id: { in: seats.map((seat) => seat.id) } }, orderBy: { id: "asc" }, select: { id: true, status: true, holdToken: true } }))
+        .resolves.toEqual(expect.arrayContaining([
+          { id: seats[0].id, status: "AVAILABLE", holdToken: null },
+          { id: seats[1].id, status: "HELD", holdToken: `winner-${runId}` },
+        ]));
+    });
+
     it("allows only one conflicting serializable best-available hold to commit", async () => {
       const scope = await seedScope("best-available-race");
       const layout = await seedLayout(scope.organizer.id, `Best available race ${runId}`);
