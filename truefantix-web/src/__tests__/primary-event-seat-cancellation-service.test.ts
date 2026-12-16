@@ -55,6 +55,7 @@ describe("primary event-seat cancellation", () => {
     const { tx, service } = fixture(seats);
 
     await expect(service.cancelSoldSeats({ ...input, seatIds: ["seat-2"] })).rejects.toThrow("SEAT_CANCELLATION_IDEMPOTENCY_CONFLICT");
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_IDEMPOTENCY_CONFLICT");
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
