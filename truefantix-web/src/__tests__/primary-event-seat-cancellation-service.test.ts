@@ -42,6 +42,7 @@ describe("primary event-seat cancellation", () => {
     const { tx, service } = fixture(seats);
 
     await expect(service.cancelSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], cancellationKey: "cancel-1", replayed: true });
+    await expect(service.cancelSoldSeats({ ...input, seatIds: ["seat-2", "seat-1"] })).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-2", "seat-1"], cancellationKey: "cancel-1", replayed: true });
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
