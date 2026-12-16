@@ -291,6 +291,9 @@ describe("primary staging layouts route guards", () => {
       sections: [{ code: "ORCH", rows: [{ code: "A", seats: [{ id: "venue-seat-1", code: "1", label: "A1", accessibility: false, companionAllowed: false, isAisle: true, obstructedView: false, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }], gaZones: [{ id: "venue-zone-1", code: "GA", capacity: 40, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }],
     };
     let snapshot: Record<string, unknown> | null = null;
+    const priceTiers: Array<Record<string, unknown>> = [];
+    const eventSeats: Array<Record<string, unknown>> = [];
+    const eventGaZones: Array<Record<string, unknown>> = [];
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([]),
       primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
@@ -303,9 +306,9 @@ describe("primary staging layouts route guards", () => {
       },
       primaryVenueLayout: { findFirst: jest.fn((args) => args.select ? { version: 1, configurationHash: "a".repeat(64) } : layout) },
       primaryTicketType: { findFirst: jest.fn().mockResolvedValue({ id: "ticket-1", name: "Reserved", currency: "CAD", basePriceMinor: 5000 }) },
-      primaryEventPriceTier: { create: jest.fn().mockResolvedValue({ id: "tier-1" }) },
-      primaryEventSeatInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      primaryEventGaZoneInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      primaryEventPriceTier: { create: jest.fn(({ data }) => { priceTiers.push({ id: "tier-1", ...data }); return { id: "tier-1" }; }) },
+      primaryEventSeatInventory: { createMany: jest.fn(({ data }) => { eventSeats.push(...data.map((seat: Record<string, unknown>) => ({ ...seat }))); return { count: data.length }; }) },
+      primaryEventGaZoneInventory: { createMany: jest.fn(({ data }) => { eventGaZones.push(...data.map((zone: Record<string, unknown>) => ({ ...zone }))); return { count: data.length }; }) },
     };
     const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
     mockedEventLayoutService.mockImplementation(() => new ActualPrimaryEventLayoutService(db as never, {} as never) as never);
@@ -331,5 +334,9 @@ describe("primary staging layouts route guards", () => {
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledTimes(1);
     expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ label: "A1", priceTierId: "tier-1" })] });
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ capacity: 40, priceTierId: "tier-1" })] });
+    expect(snapshot).toMatchObject({ sourceLayoutName: "Staging Hall", configurationJson: { name: "Staging Hall", sections: [{ code: "ORCH" }] } });
+    expect(priceTiers).toEqual([expect.objectContaining({ id: "tier-1", layoutSnapshotId: "snapshot-1", ticketTypeId: "ticket-1", faceValueMinor: 5000 })]);
+    expect(eventSeats).toEqual([expect.objectContaining({ layoutSnapshotId: "snapshot-1", venueSeatId: "venue-seat-1", label: "A1", priceTierId: "tier-1" })]);
+    expect(eventGaZones).toEqual([expect.objectContaining({ layoutSnapshotId: "snapshot-1", venueGaZoneId: "venue-zone-1", capacity: 40, priceTierId: "tier-1" })]);
   });
 });
