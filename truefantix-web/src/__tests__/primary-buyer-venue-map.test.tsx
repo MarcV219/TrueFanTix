@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import BuyerVenueMap from "@/components/primary/buyer-venue-map";
 import { BuyerSeatSelectionProvider, useBuyerSeatSelection } from "@/components/primary/buyer-seat-selection";
@@ -41,6 +41,24 @@ describe("buyer venue map", () => {
 
     await user.click(screen.getByRole("button", { name: /A1 · available/ }));
     expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":{"layoutSnapshotId":"snapshot-1","seatIds":["a1"]},"best":null}');
+  });
+
+  it("clears a selected seat from the map and checkout boundary when a refresh marks it held", async () => {
+    function SelectionBoundary() {
+      const selection = useBuyerSeatSelection();
+      return <output data-testid="selection">{JSON.stringify({ exact: selection?.selection, best: selection?.bestAvailableSelection })}</output>;
+    }
+
+    const user = userEvent.setup();
+    const { rerender } = render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={seats} /><SelectionBoundary /></BuyerSeatSelectionProvider>);
+    await user.click(screen.getByRole("button", { name: /A1 · available/ }));
+    rerender(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={[{ ...seats[0], status: "HELD" }, ...seats.slice(1)]} /><SelectionBoundary /></BuyerSeatSelectionProvider>);
+
+    await waitFor(() => expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":null,"best":null}'));
+    await user.click(screen.getByRole("checkbox", { name: "Show unavailable" }));
+    const heldSeat = screen.getByRole("button", { name: /A1 · held/ });
+    expect(heldSeat).toBeDisabled();
+    expect(heldSeat).toHaveAttribute("aria-pressed", "false");
   });
 
   it("sets an explicit best-available quantity and clears the exact map selection", async () => {

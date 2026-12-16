@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBuyerSeatSelection } from "./buyer-seat-selection";
 
 export type BuyerVenueSeat = {
@@ -31,6 +31,12 @@ export default function BuyerVenueMap({ seats }: Props) {
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bestAvailableQuantity, setBestAvailableQuantity] = useState(1);
+  useEffect(() => {
+    const nextSelectedIds = selectedIds.filter((id) => seats.some((seat) => seat.id === id && seat.status === "AVAILABLE"));
+    if (nextSelectedIds.length === selectedIds.length) return;
+    setSelectedIds(nextSelectedIds);
+    selection?.setSeatIds(nextSelectedIds);
+  }, [seats, selectedIds, selection]);
   const visibleSeats = useMemo(() => seats.filter((seat) =>
     (showUnavailable || seat.status === "AVAILABLE")
     && (!accessibleOnly || seat.accessibility)
