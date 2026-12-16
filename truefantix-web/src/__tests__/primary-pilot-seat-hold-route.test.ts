@@ -93,6 +93,16 @@ describe("pilot best-available seat hold route", () => {
     expect(createBestAvailableHold).not.toHaveBeenCalled();
   });
 
+  it("rejects a duplicate buyer-map seat selection before snapshot lookup or hold mutation", async () => {
+    const response = await POST(request({ layoutSnapshotId: "snapshot-1", seatIds: ["seat-1", "seat-1"] }), context);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "INVALID_RESERVED_SEAT_CHECKOUT" });
+    expect(findSnapshot).not.toHaveBeenCalled();
+    expect(createExactHold).not.toHaveBeenCalled();
+    expect(createBestAvailableHold).not.toHaveBeenCalled();
+  });
+
   it("rejects a stale or foreign buyer-map snapshot before either hold mutation", async () => {
     findSnapshot.mockResolvedValueOnce(null);
 
