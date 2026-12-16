@@ -9,6 +9,11 @@ import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
 import { PATCH, POST } from "@/app/api/staging/primary/layouts/route";
 
+jest.mock("@/lib/primary/authorization", () => ({
+  ...jest.requireActual("@/lib/primary/authorization"),
+  authorizePrimaryEvent: jest.fn(),
+}));
+
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 jest.mock("@/lib/security/csrf", () => ({
@@ -35,6 +40,8 @@ const mockedActor = requirePrimaryStagingActor as jest.MockedFunction<typeof req
 const mockedConsole = requirePrimaryStagingConsole as jest.MockedFunction<typeof requirePrimaryStagingConsole>;
 const mockedVenueLayoutService = PrimaryVenueLayoutService as jest.MockedClass<typeof PrimaryVenueLayoutService>;
 const mockedEventLayoutService = PrimaryEventLayoutService as jest.MockedClass<typeof PrimaryEventLayoutService>;
+const mockedAuthorizePrimaryEvent = jest.requireMock("@/lib/primary/authorization").authorizePrimaryEvent as jest.Mock;
+const ActualPrimaryEventLayoutService = jest.requireActual("@/lib/primary/event-layout-service").PrimaryEventLayoutService as typeof PrimaryEventLayoutService;
 
 const organizerActor = {
   id: "organizer-user",
@@ -84,6 +91,7 @@ describe("primary staging layouts route guards", () => {
     mockedConsole.mockReturnValue({ environmentId: "isolated-preview" } as never);
     mockedCsrf.mockResolvedValue({ ok: true });
     mockedActor.mockResolvedValue(organizerActor);
+    mockedAuthorizePrimaryEvent.mockResolvedValue({});
     mockCreateDraft.mockResolvedValue({ id: "layout-1", organizerId: "organizer-1" });
     mockedVenueLayoutService.mockImplementation(() => ({ createDraft: mockCreateDraft }) as never);
     mockBindAndMaterialize.mockResolvedValue({ eventId: "event-1", layoutSnapshotId: "snapshot-1" });
@@ -216,5 +224,33 @@ describe("primary staging layouts route guards", () => {
     expect(mockBindAndMaterialize).toHaveBeenCalledWith(expect.objectContaining({
       actor: { id: "organizer-user", role: "USER" }, organizerId: "organizer-1", eventId: "foreign-event", venueLayoutId: "layout-1",
     }));
+  });
+
+  it("rejects a foreign organizer through the PATCH-to-service boundary before snapshot or inventory mutation", async () => {
+    const tx = {
+      $queryRaw: jest.fn(),
+      primaryEvent: { findFirst: jest.fn() },
+      primaryEventLayoutSnapshot: { findUnique: jest.fn(), create: jest.fn() },
+      primaryVenueLayout: { findFirst: jest.fn() },
+      primaryTicketType: { findFirst: jest.fn() },
+      primaryEventPriceTier: { create: jest.fn() },
+      primaryEventSeatInventory: { createMany: jest.fn() },
+      primaryEventGaZoneInventory: { createMany: jest.fn() },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    mockedAuthorizePrimaryEvent.mockRejectedValueOnce(new PrimaryAccessError("NOT_FOUND", 404));
+    mockedEventLayoutService.mockImplementation(() => new ActualPrimaryEventLayoutService(db as never, {} as never) as never);
+
+    const response = await PATCH(updateLayoutRequest({ action: "bind", organizerId: "organizer-1", layoutId: "layout-1", eventId: "foreign-event" }));
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "NOT_FOUND" });
+    expect(mockedAuthorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({
+      actor: { id: "organizer-user", role: "USER" }, organizerId: "organizer-1", eventId: "foreign-event", allowedRoles: ["OWNER", "EVENT_MANAGER"], allowPlatformAdmin: false,
+    }));
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    expect(tx.primaryEventLayoutSnapshot.create).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.createMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventGaZoneInventory.createMany).not.toHaveBeenCalled();
   });
 });
