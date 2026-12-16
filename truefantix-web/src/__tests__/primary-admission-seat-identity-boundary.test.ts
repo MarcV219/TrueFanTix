@@ -22,4 +22,9 @@ describe("primary admission scan seat identity boundary", () => {
   it("returns a duplicate scan before it can resolve or admit the reserved seat again", () => {
     expect(scan.indexOf('if (ticket.status === "CHECKED_IN")')).toBeLessThan(scan.indexOf("tx.primaryEventSeatLifecycleLink.findUnique"));
   });
+
+  it("records duplicate scan evidence before any reserved-seat lifecycle lookup", () => {
+    const duplicateBranch = scan.indexOf('if (ticket.status === "CHECKED_IN")');
+    expect(scan.indexOf('return this.evidence(tx, input, "DUPLICATE"', duplicateBranch)).toBeLessThan(scan.indexOf("tx.primaryEventSeatLifecycleLink.findUnique"));
+  });
 });
