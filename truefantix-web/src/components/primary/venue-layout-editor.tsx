@@ -47,6 +47,12 @@ function savedSeatLabel(seat: { label: string; accessibility: boolean; companion
   return `Seat ${seat.label}${details.length ? `, ${details.join(", ")}` : ""}`;
 }
 
+function layoutCapacitySummary(sections: LayoutSummary["sections"]) {
+  const reservedSeats = (sections ?? []).reduce((total, section) => total + section.rows.reduce((rowTotal, row) => rowTotal + row.seats.length, 0), 0);
+  const gaCapacity = (sections ?? []).reduce((total, section) => total + section.gaZones.reduce((zoneTotal, zone) => zoneTotal + zone.capacity, 0), 0);
+  return `${reservedSeats} reserved seat${reservedSeats === 1 ? "" : "s"} · ${gaCapacity} GA capacity`;
+}
+
 function rowCode(index: number) {
   return String.fromCharCode("A".charCodeAt(0) + index);
 }
@@ -265,6 +271,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
         {layoutLoadState === "ready" && <div className="mt-4 space-y-3" aria-label="Loaded venue layout charts">
           {layouts.map((item) => <article key={item.id} className="rounded-lg border border-slate-200 bg-white p-3" aria-label={`${item.name} version ${item.version} layout`}>
             <div className="flex flex-wrap items-baseline justify-between gap-2"><h4 className="text-sm font-semibold">{item.name} · v{item.version}</h4><span className="text-xs font-medium text-slate-600">{item.status}</span></div>
+            <p className="mt-1 text-xs text-slate-600" aria-label={`${item.name} capacity summary`}>{layoutCapacitySummary(item.sections)}</p>
             <div className="mt-2 space-y-2 text-xs text-slate-700">
               {(item.sections ?? []).map((section) => <section key={section.code} aria-label={`${section.name} section`}>
                 <p className="font-semibold">{section.name} · {section.kind === "RESERVED_SEATING" ? "Reserved seating" : "General admission"}</p>

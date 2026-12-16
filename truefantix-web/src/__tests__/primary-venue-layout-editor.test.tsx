@@ -216,6 +216,7 @@ describe("venue layout editor", () => {
 
     expect(screen.getByLabelText("Loaded venue layout charts")).toBeInTheDocument();
     expect(screen.getByLabelText("Versioned Hall version 3 layout")).toHaveTextContent("PUBLISHED");
+    expect(screen.getByLabelText("Versioned Hall capacity summary")).toHaveTextContent("2 reserved seats · 250 GA capacity");
     expect(screen.getByLabelText("Orchestra section")).toHaveTextContent("Row Row A: A1, A2");
     expect(screen.getByLabelText("Seat A1, accessible, companion allowed, aisle")).toBeInTheDocument();
     expect(screen.getByLabelText("Seat A2, obstructed view")).toBeInTheDocument();
