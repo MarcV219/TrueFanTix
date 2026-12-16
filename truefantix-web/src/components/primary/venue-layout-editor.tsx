@@ -48,6 +48,7 @@ function savedSeatLabel(seat: { label: string; accessibility: boolean; companion
 }
 
 function layoutCapacitySummary(sections: LayoutSummary["sections"]) {
+  if (!sections) return "Chart details unavailable";
   const reservedSeats = (sections ?? []).reduce((total, section) => total + section.rows.reduce((rowTotal, row) => rowTotal + row.seats.length, 0), 0);
   const gaCapacity = (sections ?? []).reduce((total, section) => total + section.gaZones.reduce((zoneTotal, zone) => zoneTotal + zone.capacity, 0), 0);
   return `${reservedSeats} reserved seat${reservedSeats === 1 ? "" : "s"} · ${gaCapacity} GA capacity`;

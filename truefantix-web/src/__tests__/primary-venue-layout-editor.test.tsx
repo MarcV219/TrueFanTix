@@ -138,6 +138,7 @@ describe("venue layout editor", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("1 layout(s) loaded.");
     expect(screen.getByRole("option", { name: /Organizer one hall/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("Organizer one hall capacity summary")).toHaveTextContent("Chart details unavailable");
     expect(screen.queryByRole("option", { name: /Organizer two hall/ })).not.toBeInTheDocument();
     fetchMock.mockRestore();
   });
