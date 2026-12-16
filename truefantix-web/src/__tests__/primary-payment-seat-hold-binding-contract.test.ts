@@ -92,6 +92,7 @@ describe("primary payment seat-hold binding contract", () => {
     ["snapshot", { ...input, layoutSnapshotId: "snapshot-2" }],
     ["hold token", { ...input, holdToken: "hold-2" }],
     ["seat set", { ...input, seatIds: ["seat-1"] }],
+    ["buyer", { ...input, buyerUserId: "buyer-2" }],
   ])("rejects a replay with a changed %s", async (_field, changedInput) => {
     const { tx, service } = fixture({ existing: {
       organizerId: "organizer-1", eventId: "event-1", buyerUserId: "buyer-1", layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1", "seat-2"],
