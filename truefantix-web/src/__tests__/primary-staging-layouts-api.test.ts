@@ -6,7 +6,8 @@ import { PrimaryAccessError } from "@/lib/primary/authorization";
 import { PrimaryDomainError } from "@/lib/primary/organizer-service";
 import { requirePrimaryStagingActor, requirePrimaryStagingConsole } from "@/lib/primary/staging-console";
 import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
-import { POST } from "@/app/api/staging/primary/layouts/route";
+import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
+import { PATCH, POST } from "@/app/api/staging/primary/layouts/route";
 
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
@@ -25,10 +26,15 @@ jest.mock("@/lib/primary/venue-layout-service", () => ({
   PrimaryVenueLayoutService: jest.fn(),
 }));
 
+jest.mock("@/lib/primary/event-layout-service", () => ({
+  PrimaryEventLayoutService: jest.fn(),
+}));
+
 const mockedCsrf = enforceOriginAndCsrf as jest.MockedFunction<typeof enforceOriginAndCsrf>;
 const mockedActor = requirePrimaryStagingActor as jest.MockedFunction<typeof requirePrimaryStagingActor>;
 const mockedConsole = requirePrimaryStagingConsole as jest.MockedFunction<typeof requirePrimaryStagingConsole>;
 const mockedVenueLayoutService = PrimaryVenueLayoutService as jest.MockedClass<typeof PrimaryVenueLayoutService>;
+const mockedEventLayoutService = PrimaryEventLayoutService as jest.MockedClass<typeof PrimaryEventLayoutService>;
 
 const organizerActor = {
   id: "organizer-user",
@@ -61,8 +67,17 @@ function createDraftRequest(csrfToken?: string, layoutInput: unknown = layout) {
   });
 }
 
+function updateLayoutRequest(body: unknown, csrfToken = "valid-token") {
+  return new Request("http://localhost/api/staging/primary/layouts", {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "x-csrf-token": csrfToken },
+    body: JSON.stringify(body),
+  });
+}
+
 describe("primary staging layouts route guards", () => {
   const mockCreateDraft = jest.fn();
+  const mockBindAndMaterialize = jest.fn();
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -71,6 +86,8 @@ describe("primary staging layouts route guards", () => {
     mockedActor.mockResolvedValue(organizerActor);
     mockCreateDraft.mockResolvedValue({ id: "layout-1", organizerId: "organizer-1" });
     mockedVenueLayoutService.mockImplementation(() => ({ createDraft: mockCreateDraft }) as never);
+    mockBindAndMaterialize.mockResolvedValue({ eventId: "event-1", layoutSnapshotId: "snapshot-1" });
+    mockedEventLayoutService.mockImplementation(() => ({ bindAndMaterialize: mockBindAndMaterialize }) as never);
   });
 
   it.each([
@@ -174,5 +191,17 @@ describe("primary staging layouts route guards", () => {
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({ ok: false, error: "DUPLICATE_LAYOUT_SEAT_CODE" });
     expect(mockCreateDraft).toHaveBeenCalledWith(expect.objectContaining({ layout: duplicateLayoutSeats }));
+  });
+
+  it("binds a published layout to the selected event only through the authenticated staging actor", async () => {
+    const response = await PATCH(updateLayoutRequest({ action: "bind", organizerId: "organizer-1", layoutId: "layout-1", eventId: "event-1" }));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toEqual({ ok: true, result: { eventId: "event-1", layoutSnapshotId: "snapshot-1" } });
+    expect(mockedEventLayoutService).toHaveBeenCalledWith(prisma, { environmentId: "isolated-preview" });
+    expect(mockBindAndMaterialize).toHaveBeenCalledWith(expect.objectContaining({
+      actor: { id: "organizer-user", role: "USER" }, organizerId: "organizer-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: expect.stringMatching(/^staging-layout:/),
+    }));
   });
 });
