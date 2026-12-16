@@ -62,12 +62,13 @@ describe("pilot best-available seat hold route", () => {
     await expect(response.json()).resolves.toEqual({ ok: false, error: "INSUFFICIENT_AVAILABLE_SEATS" });
   });
 
-  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "2", null, undefined])("rejects invalid best-available quantity %p before snapshot lookup", async (quantity) => {
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "2", true, null, undefined])("rejects invalid best-available quantity %p before snapshot lookup", async (quantity) => {
     const response = await POST(request({ selection: "BEST_AVAILABLE", layoutSnapshotId: "snapshot-1", quantity }), context);
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ ok: false, error: "INVALID_SEAT_QUANTITY" });
     expect(findSnapshot).not.toHaveBeenCalled();
+    expect(createExactHold).not.toHaveBeenCalled();
     expect(createBestAvailableHold).not.toHaveBeenCalled();
   });
 
