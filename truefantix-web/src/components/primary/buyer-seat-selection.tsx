@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 type Selection = { layoutSnapshotId: string; seatIds: string[] };
 type BestAvailableSelection = { layoutSnapshotId: string; quantity: number };
@@ -10,13 +10,22 @@ const BuyerSeatSelectionContext = createContext<ContextValue | null>(null);
 export function BuyerSeatSelectionProvider({ layoutSnapshotId, children }: { layoutSnapshotId: string | null; children: ReactNode }) {
   const [seatIds, setSeatIds] = useState<string[]>([]);
   const [bestAvailableQuantity, setBestAvailableQuantity] = useState<number | null>(null);
+  const [selectionLayoutSnapshotId, setSelectionLayoutSnapshotId] = useState<string | null>(null);
+  const previousLayoutSnapshotId = useRef(layoutSnapshotId);
+  useEffect(() => {
+    if (previousLayoutSnapshotId.current === layoutSnapshotId) return;
+    setSeatIds([]);
+    setBestAvailableQuantity(null);
+    setSelectionLayoutSnapshotId(null);
+    previousLayoutSnapshotId.current = layoutSnapshotId;
+  }, [layoutSnapshotId]);
   const value = useMemo<ContextValue>(() => ({
-    selection: layoutSnapshotId && seatIds.length ? { layoutSnapshotId, seatIds } : null,
-    bestAvailableSelection: layoutSnapshotId && bestAvailableQuantity ? { layoutSnapshotId, quantity: bestAvailableQuantity } : null,
-    setSeatIds: (nextSeatIds) => { setSeatIds(nextSeatIds); if (nextSeatIds.length) setBestAvailableQuantity(null); },
-    setBestAvailableQuantity: (quantity) => { setBestAvailableQuantity(quantity && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null); if (quantity) setSeatIds([]); },
-    clearSeatSelection: () => { setSeatIds([]); setBestAvailableQuantity(null); },
-  }), [bestAvailableQuantity, layoutSnapshotId, seatIds]);
+    selection: layoutSnapshotId && selectionLayoutSnapshotId === layoutSnapshotId && seatIds.length ? { layoutSnapshotId, seatIds } : null,
+    bestAvailableSelection: layoutSnapshotId && selectionLayoutSnapshotId === layoutSnapshotId && bestAvailableQuantity ? { layoutSnapshotId, quantity: bestAvailableQuantity } : null,
+    setSeatIds: (nextSeatIds) => { setSeatIds(nextSeatIds); setSelectionLayoutSnapshotId(layoutSnapshotId); if (nextSeatIds.length) setBestAvailableQuantity(null); },
+    setBestAvailableQuantity: (quantity) => { setBestAvailableQuantity(quantity && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null); setSelectionLayoutSnapshotId(layoutSnapshotId); if (quantity) setSeatIds([]); },
+    clearSeatSelection: () => { setSeatIds([]); setBestAvailableQuantity(null); setSelectionLayoutSnapshotId(null); },
+  }), [bestAvailableQuantity, layoutSnapshotId, seatIds, selectionLayoutSnapshotId]);
   return <BuyerSeatSelectionContext.Provider value={value}>{children}</BuyerSeatSelectionContext.Provider>;
 }
 
