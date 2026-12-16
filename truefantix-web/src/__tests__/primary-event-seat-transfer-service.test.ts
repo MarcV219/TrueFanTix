@@ -36,7 +36,7 @@ describe("primary event-seat transfer", () => {
   });
 
   it("replays the same transfer without a second lifecycle, ticket, or inventory mutation", async () => {
-    const replay = { ...input, priorTicketId: "ticket-1", newTicketId: "ticket-2" };
+    const replay = { newTicketId: "ticket-2", priorTicketId: "ticket-1", recipientTicketId: input.recipientTicketId, recipientUserId: input.recipientUserId, actorUserId: input.actorUserId, eventSeatId: input.eventSeatId, layoutSnapshotId: input.layoutSnapshotId, eventId: input.eventId, organizerId: input.organizerId };
     const { tx, service } = fixture({ replay });
     await expect(service.transfer(input)).resolves.toEqual({ eventSeatId: "seat-1", priorTicketId: "ticket-1", newTicketId: "ticket-2", replayed: true });
     expect(tx.primaryEventSeatAssignment.updateMany).not.toHaveBeenCalled();
