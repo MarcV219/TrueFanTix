@@ -18,7 +18,9 @@ describe("buyer venue map", () => {
     expect(screen.getByRole("status")).toHaveTextContent("2 seat(s) shown");
     await user.click(screen.getByRole("checkbox", { name: "Show unavailable" }));
     expect(screen.getByRole("status")).toHaveTextContent("3 seat(s) shown");
-    expect(screen.getByRole("button", { name: /B1 · sold · aisle, obstructed view/ })).toBeDisabled();
+    const unavailable = screen.getByRole("button", { name: /B1 · sold · aisle, obstructed view/ });
+    expect(unavailable).toBeDisabled();
+    expect(unavailable).toHaveAccessibleDescription("Unavailable seats cannot be selected.");
     await user.click(screen.getByRole("checkbox", { name: "Accessible seats" }));
     expect(screen.getByRole("status")).toHaveTextContent("1 seat(s) shown");
     expect(screen.queryByRole("button", { name: /A2/ })).not.toBeInTheDocument();

@@ -60,6 +60,7 @@ export default function BuyerVenueMap({ seats }: Props) {
   return <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50/30 p-5" aria-label="Buyer venue map">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Reserved seating</p><h2 className="mt-1 text-xl font-semibold">Choose seats on the venue map</h2></div><p className="text-xs text-slate-600">{selectedIds.length} selected</p></div>
     <p className="mt-2 text-sm text-slate-600">Available seats are selectable. Your selected seats will be held before test checkout begins.</p>
+    <p id="unavailable-seat-guidance" className="sr-only">Unavailable seats cannot be selected.</p>
     <fieldset className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
       <legend className="sr-only">Seat filters</legend>
       <label className="flex items-center gap-2"><input type="checkbox" checked={accessibleOnly} onChange={(event) => setAccessibleOnly(event.target.checked)} />Accessible seats</label>
@@ -74,7 +75,7 @@ export default function BuyerVenueMap({ seats }: Props) {
         const available = seat.status === "AVAILABLE";
         const selected = selectedIds.includes(seat.id);
         const details = [seat.accessibility ? "accessible" : null, seat.companionAllowed ? "companion allowed" : null, seat.isAisle ? "aisle" : null, seat.obstructedView ? "obstructed view" : null].filter(Boolean).join(", ");
-        return <button type="button" key={seat.id} aria-label={`${seat.label} · ${available ? "available" : seat.status.toLowerCase()}${details ? ` · ${details}` : ""}`} aria-pressed={selected} disabled={!available} onClick={() => toggleSeat(seat)} className={`min-h-8 min-w-8 rounded px-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${selected ? "bg-blue-700 text-white" : available ? seat.accessibility ? "bg-violet-700 text-white" : "bg-white text-slate-900 ring-1 ring-slate-300" : "bg-slate-200 text-slate-600"}`}>{seat.label}</button>;
+        return <button type="button" key={seat.id} aria-label={`${seat.label} · ${available ? "available" : seat.status.toLowerCase()}${details ? ` · ${details}` : ""}`} aria-describedby={available ? undefined : "unavailable-seat-guidance"} aria-pressed={selected} disabled={!available} onClick={() => toggleSeat(seat)} className={`min-h-8 min-w-8 rounded px-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${selected ? "bg-blue-700 text-white" : available ? seat.accessibility ? "bg-violet-700 text-white" : "bg-white text-slate-900 ring-1 ring-slate-300" : "bg-slate-200 text-slate-600"}`}>{seat.label}</button>;
       })}</div></div>)}
     </div>}
     <fieldset className="mt-5 rounded-xl border border-blue-200 bg-white p-4">
