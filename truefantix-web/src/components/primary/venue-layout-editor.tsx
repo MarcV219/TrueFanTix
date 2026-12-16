@@ -20,7 +20,7 @@ type LayoutSummary = {
     gaZones: Array<{ code: string; name: string; capacity: number; accessibility: boolean }>;
   }>;
 };
-type EventOption = { id: string; title: string };
+type EventOption = { id: string; title: string; organizerId: string };
 type LayoutInput = {
   name: string;
   sections: Array<ReservedSection | GeneralAdmissionSection>;
@@ -88,6 +88,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   const [inspectedSavedSeat, setInspectedSavedSeat] = useState<{ layoutId: string; sectionName: string; rowLabel: string; label: string } | null>(null);
   const layoutLoadRequest = useRef(0);
   const selectedOrganizerName = organizers.find((organizer) => organizer.id === organizerId)?.displayName ?? "this organizer";
+  const selectedOrganizerEvents = events.filter((event) => event.organizerId === organizerId);
   const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
   const selectedSeatIndex = Number(selectedSeat.slice(1)) - 1;
   const selectedFlags = seatFlags[selectedSeat] ?? defaultSeatFlags(selectedRowIndex, selectedSeatIndex, rows[selectedRowIndex] ?? 0);
@@ -266,7 +267,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
         <p className="mt-1 text-xs text-slate-600">Load only your isolated staging drafts, publish a selected draft, then bind a published layout to an event.</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Layout draft<select className={`${inputClass} mt-1`} value={selectedLayoutId} onChange={(event) => setSelectedLayoutId(event.target.value)}><option value="">Choose…</option>{layouts.map((item) => <option key={item.id} value={item.id}>{item.name} v{item.version} · {item.status}</option>)}</select></label>
-          <label className="text-sm">Event to bind<select className={`${inputClass} mt-1`} value={bindEventId} onChange={(event) => setBindEventId(event.target.value)}><option value="">Choose…</option>{events.map((event) => <option key={event.id} value={event.id}>{event.title}</option>)}</select></label>
+          <label className="text-sm">Event to bind<select className={`${inputClass} mt-1`} value={bindEventId} onChange={(event) => setBindEventId(event.target.value)}><option value="">Choose…</option>{selectedOrganizerEvents.map((event) => <option key={event.id} value={event.id}>{event.title}</option>)}</select></label>
         </div>
         <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondaryButtonClass} disabled={busy || !organizerId} onClick={() => void loadLayouts()}>Load layout drafts</button><button type="button" className={secondaryButtonClass} disabled={busy || !selectedLayoutId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "DRAFT"} onClick={() => void updateLayout("publish")}>Publish layout</button><button type="button" className={buttonClass} disabled={busy || !selectedLayoutId || !bindEventId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "PUBLISHED"} onClick={() => void updateLayout("bind")}>Bind layout to event</button></div>
         {layoutLoadState === "loading" && <p role="status" className="mt-2 text-xs text-slate-600">Loading organizer layouts…</p>}

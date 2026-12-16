@@ -108,7 +108,7 @@ describe("venue layout editor", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) } as Response)
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) } as Response);
     const user = userEvent.setup();
-    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} events={[{ id: "event-1", title: "Synthetic Event" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+    render(<VenueLayoutEditor organizers={[{ id: "org-1", displayName: "Synthetic Events", status: "APPROVED" }]} events={[{ id: "event-1", title: "Synthetic Event", organizerId: "org-1" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
 
     await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
     await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
@@ -151,7 +151,7 @@ describe("venue layout editor", () => {
     render(<VenueLayoutEditor organizers={[
       { id: "org-1", displayName: "Synthetic Events", status: "APPROVED" },
       { id: "org-2", displayName: "Other Events", status: "APPROVED" },
-    ]} events={[{ id: "event-1", title: "Synthetic Event" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
+    ]} events={[{ id: "event-1", title: "Synthetic Event", organizerId: "org-1" }]} onCreate={jest.fn().mockResolvedValue(true)} />);
 
     await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
     await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
@@ -165,6 +165,25 @@ describe("venue layout editor", () => {
     expect(screen.getByRole("button", { name: "Publish layout" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Bind layout to event" })).toBeDisabled();
     fetchMock.mockRestore();
+  });
+
+  it("only offers events owned by the selected organizer for layout binding", async () => {
+    const user = userEvent.setup();
+    render(<VenueLayoutEditor organizers={[
+      { id: "org-1", displayName: "Synthetic Events", status: "APPROVED" },
+      { id: "org-2", displayName: "Other Events", status: "APPROVED" },
+    ]} events={[
+      { id: "event-1", title: "Synthetic Event", organizerId: "org-1" },
+      { id: "event-2", title: "Other Organizer Event", organizerId: "org-2" },
+    ]} onCreate={jest.fn().mockResolvedValue(true)} />);
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
+    expect(screen.getByRole("option", { name: "Synthetic Event" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Other Organizer Event" })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-2");
+    expect(screen.getByRole("option", { name: "Other Organizer Event" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Synthetic Event" })).not.toBeInTheDocument();
   });
 
   it("ignores an in-flight prior organizer response after the organizer changes", async () => {
