@@ -27,6 +27,17 @@ describe("primary event-seat payment finalization", () => {
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_SOLD", topic: "primary.event-seat.sold", payload: expect.objectContaining({ orderId: "order-1", seatIds: ["seat-1", "seat-2"] }) }));
   });
 
+  it("retries a serializable finalization conflict so the persisted receipt can be replayed", async () => {
+    const { tx, db, service } = fixture();
+    const serializationFailure = Object.assign(new Error("serialization failure"), { code: "P2034" });
+    db.$transaction
+      .mockRejectedValueOnce(serializationFailure)
+      .mockImplementationOnce((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx));
+
+    await expect(service.finalizeHeldSeats(input)).resolves.toMatchObject({ soldCount: 2, replayed: false });
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["expired", "released", "mismatched hold token"])("rejects a %s hold before audit/outbox mutation", async () => {
     const { tx, service } = fixture(0);
 
