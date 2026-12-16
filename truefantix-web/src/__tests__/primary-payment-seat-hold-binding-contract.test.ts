@@ -47,6 +47,7 @@ describe("primary payment seat-hold binding contract", () => {
   });
 
   it.each([
+    ["payment attempt", { ...input, paymentAttemptId: "" }],
     ["snapshot", { ...input, layoutSnapshotId: "" }],
     ["hold token", { ...input, holdToken: "" }],
     ["seat ids", { ...input, seatIds: [] }],

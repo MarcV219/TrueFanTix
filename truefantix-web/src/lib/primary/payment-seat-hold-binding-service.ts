@@ -18,7 +18,7 @@ export async function assertActivePaymentSeatHold(reader: ActiveSeatReader, inpu
 }
 
 export function bindPaymentSeatHoldInTransaction(tx: BindingTx, input: PaymentSeatHoldBindingInput) {
-  if (!input.layoutSnapshotId || !input.holdToken || !input.seatIds.length || new Set(input.seatIds).size !== input.seatIds.length) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_INVALID");
+  if (!input.paymentAttemptId || !input.layoutSnapshotId || !input.holdToken || !input.seatIds.length || new Set(input.seatIds).size !== input.seatIds.length) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_INVALID");
   const identity = { organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.buyerUserId, layoutSnapshotId: input.layoutSnapshotId, holdToken: input.holdToken, seatIds: input.seatIds };
   return (async () => {
     const existing = await tx.primaryPaymentSeatHoldBinding.findUnique({ where: { paymentAttemptId: input.paymentAttemptId } });
@@ -44,7 +44,7 @@ export function bindPaymentSeatHoldInTransaction(tx: BindingTx, input: PaymentSe
 export class PrimaryPaymentSeatHoldBindingService {
   constructor(private readonly db: BindingDb) {}
   bind(input: PaymentSeatHoldBindingInput) {
-    if (!input.layoutSnapshotId || !input.holdToken || !input.seatIds.length || new Set(input.seatIds).size !== input.seatIds.length) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_INVALID");
+    if (!input.paymentAttemptId || !input.layoutSnapshotId || !input.holdToken || !input.seatIds.length || new Set(input.seatIds).size !== input.seatIds.length) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_INVALID");
     return this.db.$transaction((tx) => bindPaymentSeatHoldInTransaction(tx, input), { isolationLevel: "Serializable" });
   }
 }
