@@ -168,4 +168,17 @@ describe("buyer selected-seat checkout", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Selected seats could not be held.");
     expect(mockedApiFetch).not.toHaveBeenCalledWith("/api/primary/events/event-1/checkout", expect.any(Object));
   });
+
+  it("rejects a forged hold response bound to a different buyer-map snapshot before checkout", async () => {
+    const user = userEvent.setup();
+    mockedApiFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ hold: { layoutSnapshotId: "snapshot-foreign", seatIds: ["seat-a1", "seat-a2"], holdToken: "forged-hold", expiresAt: "2099-01-01T00:00:00.000Z" } }) } as Response);
+
+    render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><SelectSeats /><PrimaryCheckoutPanel eventId="event-1" ticketTypes={[{ id: "ticket-1", name: "Reserved", description: null, currency: "cad", basePriceMinor: 2500, minimumPerOrder: 1, maximumPerOrder: 4, available: 4 }]} /></BuyerSeatSelectionProvider>);
+
+    await user.click(await screen.findByRole("button", { name: "Hold selected seats and continue" }));
+
+    await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("alert")).toHaveTextContent("Selected seats could not be held.");
+    expect(mockedApiFetch).not.toHaveBeenCalledWith("/api/primary/events/event-1/checkout", expect.any(Object));
+  });
 });
