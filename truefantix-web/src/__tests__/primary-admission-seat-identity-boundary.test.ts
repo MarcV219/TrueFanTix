@@ -14,4 +14,8 @@ describe("primary admission scan seat identity boundary", () => {
   it("leaves tickets without a reserved-seat lifecycle link on the existing ticket-only scan path", () => {
     expect(scan).toContain("if (seatLink) {");
   });
+
+  it("rejects a transferred-away voided ticket before it can resolve or admit its former reserved seat", () => {
+    expect(scan.indexOf('if (ticket.status === "VOIDED")')).toBeLessThan(scan.indexOf("tx.primaryEventSeatLifecycleLink.findUnique"));
+  });
 });
