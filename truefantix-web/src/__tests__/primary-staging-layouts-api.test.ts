@@ -229,6 +229,22 @@ describe("primary staging layouts route guards", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects an editor-only layout field through POST instead of silently persisting a lossy draft", async () => {
+    const db = { $transaction: jest.fn() };
+    mockedVenueLayoutService.mockImplementation(() => new ActualPrimaryVenueLayoutService(db as never, {} as never) as never);
+    const editorOnlyLayout = {
+      name: "Preview Hall",
+      previewOnly: true,
+      sections: [{ code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", seats: [{ code: "1" }] }] }],
+    };
+
+    const response = await POST(createDraftRequest("valid-token", editorOnlyLayout));
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "INVALID_LAYOUT_IMPORT_FIELD" });
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("binds a published layout to the selected event only through the authenticated staging actor", async () => {
     const response = await PATCH(updateLayoutRequest({ action: "bind", organizerId: "organizer-1", layoutId: "layout-1", eventId: "event-1" }));
 
