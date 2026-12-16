@@ -172,7 +172,7 @@ describe("primary event layout inventory materialization", () => {
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueGaZoneId: "zone-1", zoneCode: "GA", capacity: 75, status: "AVAILABLE", layoutSnapshotId: "snapshot-1", priceTierId: "tier-1" })] });
   });
 
-  it("replays one committed seat and GA snapshot without regenerating inventory after source edits", async () => {
+  it("replays one committed seat and GA snapshot for a new request without regenerating inventory after source edits", async () => {
     const sourceConfiguration = { name: "Replay Hall", sections: [{ code: "ORCH" }] };
     const layout = {
       id: "layout-1", name: "Replay Hall", version: 1, configurationHash: "c".repeat(64), configurationJson: sourceConfiguration,
@@ -203,7 +203,7 @@ describe("primary event layout inventory materialization", () => {
     sourceConfiguration.name = "Mutated Hall";
     layout.sections[0].rows[0].seats[0].label = "Changed";
     layout.sections[0].gaZones[0].capacity = 999;
-    await expect(service.bindAndMaterialize(input)).resolves.toMatchObject({ replayed: true, snapshot: { id: "snapshot-1", sourceLayoutName: "Replay Hall", configurationJson: { name: "Replay Hall" } } });
+    await expect(service.bindAndMaterialize({ ...input, requestId: "snapshot-replay-after-source-edit" })).resolves.toMatchObject({ replayed: true, snapshot: { id: "snapshot-1", sourceLayoutName: "Replay Hall", configurationJson: { name: "Replay Hall" } } });
 
     expect(tx.primaryEventLayoutSnapshot.create).toHaveBeenCalledTimes(1);
     expect(tx.primaryEventPriceTier.create).toHaveBeenCalledTimes(1);
