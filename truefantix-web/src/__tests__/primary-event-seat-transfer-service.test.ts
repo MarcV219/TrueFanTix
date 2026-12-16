@@ -43,6 +43,7 @@ describe("primary event-seat transfer", () => {
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(tx.primaryEventSeatLifecycleLink.update).not.toHaveBeenCalled();
     expect(tx.primaryAdmissionTicket.update).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatTransferHistory.create).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
