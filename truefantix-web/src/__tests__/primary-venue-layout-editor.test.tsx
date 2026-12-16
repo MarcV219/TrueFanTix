@@ -204,7 +204,7 @@ describe("venue layout editor", () => {
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ layouts: [{
       id: "layout-1", organizerId: "org-1", name: "Versioned Hall", version: 3, status: "PUBLISHED",
       sections: [
-        { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", label: "Row A", seats: [{ code: "1", label: "A1", accessibility: true, companionAllowed: false, isAisle: true, obstructedView: false }, { code: "2", label: "A2", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false }] }], gaZones: [] },
+        { code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", rows: [{ code: "A", label: "Row A", seats: [{ code: "1", label: "A1", accessibility: true, companionAllowed: true, isAisle: true, obstructedView: false }, { code: "2", label: "A2", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: true }] }], gaZones: [] },
         { code: "LAWN", name: "Festival lawn", kind: "GENERAL_ADMISSION", rows: [], gaZones: [{ code: "LAWN", name: "Festival lawn", capacity: 250, accessibility: true }] },
       ],
     }] }) } as Response);
@@ -217,6 +217,8 @@ describe("venue layout editor", () => {
     expect(screen.getByLabelText("Loaded venue layout charts")).toBeInTheDocument();
     expect(screen.getByLabelText("Versioned Hall version 3 layout")).toHaveTextContent("PUBLISHED");
     expect(screen.getByLabelText("Orchestra section")).toHaveTextContent("Row Row A: A1, A2");
+    expect(screen.getByLabelText("Seat A1, accessible, companion allowed, aisle")).toBeInTheDocument();
+    expect(screen.getByLabelText("Seat A2, obstructed view")).toBeInTheDocument();
     expect(screen.getByLabelText("Festival lawn section")).toHaveTextContent("Festival lawn: 250 capacity · accessible");
     fetchMock.mockRestore();
   });

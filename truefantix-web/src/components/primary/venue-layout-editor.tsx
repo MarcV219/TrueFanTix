@@ -37,6 +37,16 @@ const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2
 const buttonClass = "rounded-lg bg-[#064a93] px-3 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50";
 const secondaryButtonClass = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50";
 
+function savedSeatLabel(seat: { label: string; accessibility: boolean; companionAllowed: boolean; isAisle: boolean; obstructedView: boolean }) {
+  const details = [
+    seat.accessibility && "accessible",
+    seat.companionAllowed && "companion allowed",
+    seat.isAisle && "aisle",
+    seat.obstructedView && "obstructed view",
+  ].filter(Boolean);
+  return `Seat ${seat.label}${details.length ? `, ${details.join(", ")}` : ""}`;
+}
+
 function rowCode(index: number) {
   return String.fromCharCode("A".charCodeAt(0) + index);
 }
@@ -258,7 +268,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
             <div className="mt-2 space-y-2 text-xs text-slate-700">
               {(item.sections ?? []).map((section) => <section key={section.code} aria-label={`${section.name} section`}>
                 <p className="font-semibold">{section.name} · {section.kind === "RESERVED_SEATING" ? "Reserved seating" : "General admission"}</p>
-                {section.rows.map((row) => <p key={row.code} className="mt-1">Row {row.label}: {row.seats.map((seat) => seat.label).join(", ") || "No seats"}</p>)}
+                {section.rows.map((row) => <div key={row.code} className="mt-1 flex flex-wrap items-center gap-1"><span>Row {row.label}: </span>{row.seats.length === 0 ? "No seats" : row.seats.map((seat, index) => <span key={seat.code} aria-label={savedSeatLabel(seat)} className={`rounded px-1 py-0.5 ${seat.obstructedView ? "bg-amber-200 text-slate-900" : seat.accessibility ? "bg-violet-700 text-white" : "bg-slate-100"}`}>{index > 0 && ", "}{seat.label}</span>)}</div>)}
                 {section.gaZones.map((zone) => <p key={zone.code} className="mt-1">{zone.name}: {zone.capacity} capacity{zone.accessibility ? " · accessible" : ""}</p>)}
               </section>)}
             </div>
