@@ -255,6 +255,8 @@ if (!databaseUrl) {
       await expect(service.bindAndMaterialize({ actor: { id: approved.user.id, role: approved.user.role }, organizerId: approved.organizer.id,
         eventId: approved.event.id, venueLayoutId: approvedLayout.id, requestId: `approved-${runId}` })).rejects.toMatchObject({ code: "INVALID_EVENT_STATE" });
       expect(await db.primaryEventLayoutSnapshot.count({ where: { eventId: { in: [owner.event.id, approved.event.id] } } })).toBe(0);
+      expect(await db.primaryEventSeatInventory.count({ where: { eventId: { in: [owner.event.id, approved.event.id] } } })).toBe(0);
+      expect(await db.primaryEventGaZoneInventory.count({ where: { eventId: { in: [owner.event.id, approved.event.id] } } })).toBe(0);
       expect(await db.primaryAuditEvent.count({ where: { eventId: { in: [owner.event.id, approved.event.id] }, action: "EVENT_LAYOUT_BOUND" } })).toBe(0);
     });
 
