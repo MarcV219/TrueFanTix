@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 const root = process.cwd();
 const webhook = readFileSync(join(root, "src/app/api/webhooks/stripe-primary/route.ts"), "utf8");
+const receipt = readFileSync(join(root, "src/lib/primary/receipt-email.ts"), "utf8");
 const schema = readFileSync(join(root, "prisma/schema.prisma"), "utf8");
 
 describe("primary seat purchase webhook boundary", () => {
@@ -27,5 +28,12 @@ describe("primary seat purchase webhook boundary", () => {
     expect(binding).toContain("layoutSnapshotId String");
     expect(binding).toContain("holdToken        String");
     expect(binding).toContain("seatIds          Json");
+  });
+
+  it("uses stable payment and order keys so a duplicate webhook delivery cannot create a second lifecycle or receipt effect", () => {
+    expect({
+      finalization: webhook.includes("requestId: `payment:${attempt.id}`"),
+      receipt: webhook.includes("sendPrimaryOrderReceipt(attempt.orderId)") && receipt.includes("idempotencyKey: `primary-order-receipt:${order.id}`"),
+    }).toEqual({ finalization: true, receipt: true });
   });
 });
