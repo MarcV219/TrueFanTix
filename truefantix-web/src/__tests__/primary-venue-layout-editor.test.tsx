@@ -258,7 +258,10 @@ describe("venue layout editor", () => {
     await user.click(screen.getByRole("button", { name: "Load layout drafts" }));
     expect(screen.getByRole("status")).toHaveTextContent("Loading organizer layouts…");
     resolveFetch?.({ ok: true, json: async () => ({ layouts: [] }) } as Response);
-    expect(await screen.findByText("No versioned layouts found for this organizer.")).toBeInTheDocument();
+    const emptyState = await screen.findByText("No versioned layouts found for Synthetic Events. Create a draft to get started.");
+    expect(emptyState).toHaveAttribute("role", "status");
+    expect(emptyState).toHaveAttribute("aria-live", "polite");
+    expect(emptyState).toHaveAttribute("aria-atomic", "true");
     fetchMock.mockRestore();
   });
 });

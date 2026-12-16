@@ -86,6 +86,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   const [layoutNotice, setLayoutNotice] = useState("");
   const [layoutLoadState, setLayoutLoadState] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const layoutLoadRequest = useRef(0);
+  const selectedOrganizerName = organizers.find((organizer) => organizer.id === organizerId)?.displayName ?? "this organizer";
   const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
   const selectedSeatIndex = Number(selectedSeat.slice(1)) - 1;
   const selectedFlags = seatFlags[selectedSeat] ?? defaultSeatFlags(selectedRowIndex, selectedSeatIndex, rows[selectedRowIndex] ?? 0);
@@ -266,7 +267,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
         </div>
         <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondaryButtonClass} disabled={busy || !organizerId} onClick={() => void loadLayouts()}>Load layout drafts</button><button type="button" className={secondaryButtonClass} disabled={busy || !selectedLayoutId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "DRAFT"} onClick={() => void updateLayout("publish")}>Publish layout</button><button type="button" className={buttonClass} disabled={busy || !selectedLayoutId || !bindEventId || layouts.find((item) => item.id === selectedLayoutId)?.status !== "PUBLISHED"} onClick={() => void updateLayout("bind")}>Bind layout to event</button></div>
         {layoutLoadState === "loading" && <p role="status" className="mt-2 text-xs text-slate-600">Loading organizer layouts…</p>}
-        {layoutLoadState === "empty" && <p role="status" className="mt-2 text-xs text-slate-600">No versioned layouts found for this organizer.</p>}
+        {layoutLoadState === "empty" && <p role="status" aria-live="polite" aria-atomic="true" className="mt-2 text-xs text-slate-600">No versioned layouts found for {selectedOrganizerName}. Create a draft to get started.</p>}
         {layoutLoadState === "error" && <p role="alert" className="mt-2 text-xs text-rose-700">{layoutNotice}</p>}
         {layoutLoadState !== "error" && layoutLoadState !== "empty" && layoutLoadState !== "loading" && layoutNotice && <p role="status" className="mt-2 text-xs text-slate-600">{layoutNotice}</p>}
         {layoutLoadState === "ready" && <div className="mt-4 space-y-3" aria-label="Loaded venue layout charts">
