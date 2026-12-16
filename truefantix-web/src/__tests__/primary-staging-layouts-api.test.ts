@@ -15,6 +15,11 @@ jest.mock("@/lib/primary/authorization", () => ({
   authorizePrimaryOrganizer: jest.fn(),
 }));
 
+jest.mock("@/lib/primary/audit-outbox", () => ({
+  ...jest.requireActual("@/lib/primary/audit-outbox"),
+  recordPrimaryAuditAndOutbox: jest.fn(),
+}));
+
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 jest.mock("@/lib/security/csrf", () => ({
@@ -277,5 +282,54 @@ describe("primary staging layouts route guards", () => {
     expect(tx.$queryRaw).not.toHaveBeenCalled();
     expect(tx.primaryVenueLayout.findFirst).not.toHaveBeenCalled();
     expect(tx.primaryVenueLayout.update).not.toHaveBeenCalled();
+  });
+
+  it("binds one immutable event layout snapshot through PATCH and replays it without regenerating inventory", async () => {
+    const sourceConfiguration = { name: "Staging Hall", sections: [{ code: "ORCH" }] };
+    const layout = {
+      id: "layout-1", name: "Staging Hall", version: 1, configurationHash: "a".repeat(64), configurationJson: sourceConfiguration,
+      sections: [{ code: "ORCH", rows: [{ code: "A", seats: [{ id: "venue-seat-1", code: "1", label: "A1", accessibility: false, companionAllowed: false, isAisle: true, obstructedView: false, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }], gaZones: [{ id: "venue-zone-1", code: "GA", capacity: 40, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }],
+    };
+    let snapshot: Record<string, unknown> | null = null;
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
+      primaryEventLayoutSnapshot: {
+        findUnique: jest.fn(() => snapshot),
+        create: jest.fn(({ data }) => {
+          snapshot = { id: "snapshot-1", ...data };
+          return snapshot;
+        }),
+      },
+      primaryVenueLayout: { findFirst: jest.fn((args) => args.select ? { version: 1, configurationHash: "a".repeat(64) } : layout) },
+      primaryTicketType: { findFirst: jest.fn().mockResolvedValue({ id: "ticket-1", name: "Reserved", currency: "CAD", basePriceMinor: 5000 }) },
+      primaryEventPriceTier: { create: jest.fn().mockResolvedValue({ id: "tier-1" }) },
+      primaryEventSeatInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      primaryEventGaZoneInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    mockedEventLayoutService.mockImplementation(() => new ActualPrimaryEventLayoutService(db as never, {} as never) as never);
+
+    const first = await PATCH(updateLayoutRequest({ action: "bind", organizerId: "organizer-1", layoutId: "layout-1", eventId: "event-1" }));
+    sourceConfiguration.name = "Edited source configuration";
+    layout.sections[0].rows[0].seats[0].label = "Edited A1";
+    layout.sections[0].gaZones[0].capacity = 999;
+    const replay = await PATCH(updateLayoutRequest({ action: "bind", organizerId: "organizer-1", layoutId: "layout-1", eventId: "event-1" }));
+
+    expect(first.status).toBe(200);
+    const replayBody = await replay.json();
+    expect(replayBody).toEqual(expect.objectContaining({
+      ok: true,
+      result: expect.objectContaining({
+        replayed: true,
+        snapshot: expect.objectContaining({ id: "snapshot-1", sourceLayoutName: "Staging Hall", configurationJson: { name: "Staging Hall", sections: [{ code: "ORCH" }] } }),
+      }),
+    }));
+    expect(tx.primaryEventLayoutSnapshot.create).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventPriceTier.create).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ label: "A1", priceTierId: "tier-1" })] });
+    expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ capacity: 40, priceTierId: "tier-1" })] });
   });
 });
