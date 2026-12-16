@@ -56,11 +56,13 @@ describe("event seat hold contract", () => {
     await expect(unavailable.service.createExactHold({
       eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "unavailable", expiresAt,
     })).rejects.toThrow("EXACT_SEAT_UNAVAILABLE");
+    expect(unavailable.tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "HELD" }) }));
 
     const mismatched = fixture([seat("seat-1", { layoutSnapshotId: "snapshot-other" })]);
     await expect(mismatched.service.createExactHold({
       eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "mismatch", expiresAt,
     })).rejects.toThrow("EXACT_SEAT_UNAVAILABLE");
+    expect(mismatched.tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "HELD" }) }));
 
     const duplicate = fixture([seat("seat-1")]);
     expect(() => duplicate.service.createExactHold({
