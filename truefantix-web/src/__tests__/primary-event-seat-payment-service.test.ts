@@ -38,6 +38,16 @@ describe("primary event-seat payment finalization", () => {
     expect(db.$transaction).toHaveBeenCalledTimes(2);
   });
 
+  it("fails closed with a stable error after exhausting serializable finalization retries", async () => {
+    const { db, service } = fixture();
+    const serializationFailure = Object.assign(new Error("serialization failure"), { code: "P2034" });
+    db.$transaction.mockRejectedValue(serializationFailure);
+
+    await expect(service.finalizeHeldSeats(input)).rejects.toThrow("SEAT_FINALIZATION_RETRY_EXHAUSTED");
+    expect(db.$transaction).toHaveBeenCalledTimes(5);
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it.each(["expired", "released", "mismatched hold token"])("rejects a %s hold before audit/outbox mutation", async () => {
     const { tx, service } = fixture(0);
 

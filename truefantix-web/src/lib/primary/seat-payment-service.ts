@@ -23,6 +23,10 @@ function uniqueSeatIds(seatIds: string[]) {
   if (new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
 }
 
+function isRetryableFinalizationError(error: unknown) {
+  return String(error).includes("40001") || (typeof error === "object" && error !== null && "code" in error && (error.code === "P2034" || error.code === "P2002"));
+}
+
 /**
  * Converts one exact, unexpired seat hold to SOLD only after the caller's
  * existing order/payment flow reaches its terminal payment step. The
@@ -76,7 +80,10 @@ export class PrimaryEventSeatPaymentService {
             return { eventId: input.eventId, orderId, seatIds: input.seatIds, soldCount: sold.count, replayed: false };
           }, { isolationLevel: "Serializable" });
         } catch (error) {
-          if (attempt < 4 && (String(error).includes("40001") || (typeof error === "object" && error !== null && "code" in error && (error.code === "P2034" || error.code === "P2002")))) continue;
+          if (isRetryableFinalizationError(error)) {
+            if (attempt < 4) continue;
+            throw new PrimaryDomainError("SEAT_FINALIZATION_RETRY_EXHAUSTED");
+          }
           throw error;
         }
       }
