@@ -66,4 +66,17 @@ describe("pilot reserved-seat checkout route", () => {
     expect(mockedOrders).not.toHaveBeenCalled();
     expect(mockedPayments).not.toHaveBeenCalled();
   });
+
+  it("rejects a held seat claimed from a foreign layout snapshot before mutation", async () => {
+    mockedAssertActiveHold.mockRejectedValueOnce(new PrimaryDomainError("PAYMENT_SEAT_HOLD_NOT_ACTIVE"));
+
+    const response = await POST(request({ ticketTypeId: "ticket-1", quantity: 1, idempotencyKey: "checkout-3", layoutSnapshotId: "snapshot-foreign", holdToken: "hold-1", seatIds: ["seat-1"] }), context);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "PAYMENT_SEAT_HOLD_NOT_ACTIVE", requestId: expect.any(String) });
+    expect(mockedAssertActiveHold).toHaveBeenCalledWith(prisma, expect.objectContaining({ organizerId: "organizer-1", eventId: "event-1", layoutSnapshotId: "snapshot-foreign", holdToken: "hold-1", seatIds: ["seat-1"], now: expect.any(Date) }));
+    expect(mockedReservations).not.toHaveBeenCalled();
+    expect(mockedOrders).not.toHaveBeenCalled();
+    expect(mockedPayments).not.toHaveBeenCalled();
+  });
 });
