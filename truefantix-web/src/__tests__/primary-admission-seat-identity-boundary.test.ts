@@ -27,4 +27,9 @@ describe("primary admission scan seat identity boundary", () => {
     const duplicateBranch = scan.indexOf('if (ticket.status === "CHECKED_IN")');
     expect(scan.indexOf('return this.evidence(tx, input, "DUPLICATE"', duplicateBranch)).toBeLessThan(scan.indexOf("tx.primaryEventSeatLifecycleLink.findUnique"));
   });
+
+  it("returns duplicate evidence before the accepted admission audit/outbox event", () => {
+    const duplicateBranch = scan.indexOf('if (ticket.status === "CHECKED_IN")');
+    expect(scan.indexOf('return this.evidence(tx, input, "DUPLICATE"', duplicateBranch)).toBeLessThan(scan.indexOf("await recordPrimaryAuditAndOutbox"));
+  });
 });
