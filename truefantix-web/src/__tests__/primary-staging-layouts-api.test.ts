@@ -204,4 +204,17 @@ describe("primary staging layouts route guards", () => {
       actor: { id: "organizer-user", role: "USER" }, organizerId: "organizer-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: expect.stringMatching(/^staging-layout:/),
     }));
   });
+
+  it("fails closed when the event-layout service rejects a foreign organizer bind", async () => {
+    mockBindAndMaterialize.mockRejectedValueOnce(new PrimaryAccessError("NOT_FOUND", 404));
+
+    const response = await PATCH(updateLayoutRequest({ action: "bind", organizerId: "organizer-1", layoutId: "layout-1", eventId: "foreign-event" }));
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "NOT_FOUND" });
+    expect(mockBindAndMaterialize).toHaveBeenCalledWith(expect.objectContaining({
+      actor: { id: "organizer-user", role: "USER" }, organizerId: "organizer-1", eventId: "foreign-event", venueLayoutId: "layout-1",
+    }));
+  });
 });
