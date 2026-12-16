@@ -11,6 +11,7 @@ describe("organizer refund seat cancellation boundary", () => {
     expect(refundedEventSeatIds([{ eventSeatId: "seat-2" }, { eventSeatId: "seat-1" }])).toEqual(["seat-2", "seat-1"]);
     expect(refundedEventSeatIds([])).toEqual([]);
     expect(() => refundedEventSeatIds([{ eventSeatId: "seat-1" }, { eventSeatId: "seat-1" }])).toThrow("REFUND_SEAT_LIFECYCLE_CONFLICT");
+    expect(() => refundedEventSeatIds([{ eventSeatId: " seat-1 " }])).toThrow("REFUND_SEAT_LIFECYCLE_CONFLICT");
   });
 
   it("passes the authorized organizer actor into reconciliation and cancels only mapped reserved seats", () => {
