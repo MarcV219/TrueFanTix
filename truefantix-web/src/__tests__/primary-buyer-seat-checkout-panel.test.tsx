@@ -137,4 +137,22 @@ describe("buyer selected-seat checkout", () => {
     expect(mockedApiFetch).toHaveBeenCalledWith("/api/primary/events/event-1/checkout", expect.any(Object));
     expect(mockedApiFetch).not.toHaveBeenCalledWith("/api/primary/events/event-1/seats/hold", expect.any(Object));
   });
+
+  it("does not send a selected seat to the hold boundary after a refresh marks it held", async () => {
+    const user = userEvent.setup();
+    const seat = { id: "seat-a1", sectionCode: "ORCH", rowCode: "A", label: "A1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "AVAILABLE" as const };
+    mockedApiFetch.mockResolvedValueOnce({ ok: false, json: async () => ({ error: "CHECKOUT_STOPPED" }) } as Response);
+    const ticketTypes = [{ id: "ticket-1", name: "Reserved", description: null, currency: "cad", basePriceMinor: 2500, minimumPerOrder: 1, maximumPerOrder: 4, available: 4 }];
+    const { rerender } = render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={[seat]} /><PrimaryCheckoutPanel eventId="event-1" ticketTypes={ticketTypes} /></BuyerSeatSelectionProvider>);
+
+    await user.click(screen.getByRole("button", { name: /A1 · available/ }));
+    expect(screen.getByRole("button", { name: "Hold selected seats and continue" })).toBeInTheDocument();
+    rerender(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={[{ ...seat, status: "HELD" }]} /><PrimaryCheckoutPanel eventId="event-1" ticketTypes={ticketTypes} /></BuyerSeatSelectionProvider>);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reserve and continue" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Reserve and continue" }));
+    await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(1));
+    expect(mockedApiFetch).toHaveBeenCalledWith("/api/primary/events/event-1/checkout", expect.any(Object));
+    expect(mockedApiFetch).not.toHaveBeenCalledWith("/api/primary/events/event-1/seats/hold", expect.any(Object));
+  });
 });
