@@ -85,6 +85,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
   const [bindEventId, setBindEventId] = useState("");
   const [layoutNotice, setLayoutNotice] = useState("");
   const [layoutLoadState, setLayoutLoadState] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
+  const [inspectedSavedSeat, setInspectedSavedSeat] = useState<{ layoutId: string; sectionName: string; rowLabel: string; label: string } | null>(null);
   const layoutLoadRequest = useRef(0);
   const selectedOrganizerName = organizers.find((organizer) => organizer.id === organizerId)?.displayName ?? "this organizer";
   const selectedRowIndex = selectedSeat.charCodeAt(0) - "A".charCodeAt(0);
@@ -133,6 +134,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
     setBindEventId("");
     setLayoutNotice("");
     setLayoutLoadState("idle");
+    setInspectedSavedSeat(null);
   }
 
   function adjustRowSeatCount(rowIndex: number, delta: number) {
@@ -172,6 +174,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
       }
       const visible = (body.layouts as LayoutSummary[]).filter((item) => item.organizerId === organizerId);
       setLayouts(visible);
+      setInspectedSavedSeat(null);
       setLayoutLoadState(visible.length === 0 ? "empty" : "ready");
       setLayoutNotice(`${visible.length} layout(s) loaded.`);
     } catch {
@@ -274,10 +277,11 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
           {layouts.map((item) => <article key={item.id} className="rounded-lg border border-slate-200 bg-white p-3" aria-label={`${item.name} version ${item.version} layout`}>
             <div className="flex flex-wrap items-baseline justify-between gap-2"><h4 className="text-sm font-semibold">{item.name} · v{item.version}</h4><span className="text-xs font-medium text-slate-600">{item.status}</span></div>
             <p className="mt-1 text-xs text-slate-600" aria-label={`${item.name} capacity summary`}>{layoutCapacitySummary(item.sections)}</p>
+            {inspectedSavedSeat?.layoutId === item.id && <p role="status" aria-live="polite" className="mt-2 rounded bg-violet-50 p-2 text-xs text-violet-950">Selected {inspectedSavedSeat.label} in {inspectedSavedSeat.sectionName}, {inspectedSavedSeat.rowLabel}.</p>}
             <div className="mt-2 space-y-2 text-xs text-slate-700">
               {(item.sections ?? []).map((section) => <section key={section.code} aria-label={`${section.name} section`}>
                 <p className="font-semibold">{section.name} · {section.kind === "RESERVED_SEATING" ? "Reserved seating" : "General admission"}</p>
-                {section.rows.map((row) => <div key={row.code} className="mt-1 flex flex-wrap items-center gap-1"><span>Row {row.label}: </span>{row.seats.length === 0 ? "No seats" : row.seats.map((seat, index) => <span key={seat.code} aria-label={savedSeatLabel(seat)} className={`rounded px-1 py-0.5 ${seat.obstructedView ? "bg-amber-200 text-slate-900" : seat.accessibility ? "bg-violet-700 text-white" : "bg-slate-100"}`}>{index > 0 && ", "}{seat.label}</span>)}</div>)}
+                {section.rows.map((row) => <div key={row.code} className="mt-1 flex flex-wrap items-center gap-1"><span>Row {row.label}: </span>{row.seats.length === 0 ? "No seats" : row.seats.map((seat, index) => <button type="button" key={seat.code} aria-label={savedSeatLabel(seat)} aria-pressed={inspectedSavedSeat?.layoutId === item.id && inspectedSavedSeat.label === savedSeatLabel(seat)} onClick={() => setInspectedSavedSeat({ layoutId: item.id, sectionName: section.name, rowLabel: row.label, label: savedSeatLabel(seat) })} className={`rounded px-1 py-0.5 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-700 ${seat.obstructedView ? "bg-amber-200 text-slate-900" : seat.accessibility ? "bg-violet-700 text-white" : "bg-slate-100"}`}>{index > 0 && ", "}{seat.label}</button>)}</div>)}
                 {section.gaZones.map((zone) => <p key={zone.code} className="mt-1">{zone.name}: {zone.capacity} capacity{zone.accessibility ? " · accessible" : ""}</p>)}
               </section>)}
             </div>

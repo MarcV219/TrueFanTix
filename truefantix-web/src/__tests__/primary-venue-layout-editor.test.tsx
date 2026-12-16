@@ -222,6 +222,8 @@ describe("venue layout editor", () => {
     expect(screen.getByLabelText("Seat A1, accessible, companion allowed, aisle")).toBeInTheDocument();
     expect(screen.getByLabelText("Seat A2, obstructed view")).toBeInTheDocument();
     expect(screen.getByLabelText("Festival lawn section")).toHaveTextContent("Festival lawn: 250 capacity · accessible");
+    await user.click(screen.getByRole("button", { name: "Seat A2, obstructed view" }));
+    expect(screen.getByText("Selected Seat A2, obstructed view in Orchestra, Row A.")).toHaveAttribute("role", "status");
     fetchMock.mockRestore();
   });
 
