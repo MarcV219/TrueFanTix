@@ -30,6 +30,17 @@ describe("paid order seat cancellation workflow", () => {
     expect(seats.cancelSoldSeats).not.toHaveBeenCalled();
   });
 
+  it("does not cancel seats when paid-order verification returns a different order identity", async () => {
+    const orders = { requirePaidOrder: jest.fn().mockResolvedValue({ id: "order-foreign" }) };
+    const seats = { cancelSoldSeats: jest.fn() };
+    const service = new PrimarySeatPurchaseCancellationService(orders, seats);
+
+    await expect(service.cancelPaidOrderSeats(input)).rejects.toThrow("SEAT_CANCELLATION_ORDER_MISMATCH");
+
+    expect(orders.requirePaidOrder).toHaveBeenCalledWith({ organizerId: "org-1", eventId: "event-1", orderId: "order-1" });
+    expect(seats.cancelSoldSeats).not.toHaveBeenCalled();
+  });
+
   it("rejects a blank parent request ID before order verification or seat cancellation", async () => {
     const orders = { requirePaidOrder: jest.fn() };
     const seats = { cancelSoldSeats: jest.fn() };
