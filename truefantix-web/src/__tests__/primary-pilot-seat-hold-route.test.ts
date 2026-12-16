@@ -92,4 +92,17 @@ describe("pilot best-available seat hold route", () => {
     expect(createExactHold).toHaveBeenCalledWith(expect.objectContaining({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"] }));
     expect(createBestAvailableHold).not.toHaveBeenCalled();
   });
+
+  it("rejects a stale or foreign buyer-map snapshot before either hold mutation", async () => {
+    findSnapshot.mockResolvedValueOnce(null);
+
+    const response = await POST(request({ layoutSnapshotId: "snapshot-foreign", seatIds: ["seat-1"] }), context);
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "EVENT_LAYOUT_NOT_FOUND" });
+    expect(findSnapshot).toHaveBeenCalledWith({ where: { id: "snapshot-foreign", eventId: "event-1", event: { status: "APPROVED", organizer: { status: "APPROVED" } } }, select: { id: true } });
+    expect(createExactHold).not.toHaveBeenCalled();
+    expect(createBestAvailableHold).not.toHaveBeenCalled();
+  });
 });
