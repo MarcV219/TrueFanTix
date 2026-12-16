@@ -18,4 +18,8 @@ describe("primary admission scan seat identity boundary", () => {
   it("rejects a transferred-away voided ticket before it can resolve or admit its former reserved seat", () => {
     expect(scan.indexOf('if (ticket.status === "VOIDED")')).toBeLessThan(scan.indexOf("tx.primaryEventSeatLifecycleLink.findUnique"));
   });
+
+  it("returns a duplicate scan before it can resolve or admit the reserved seat again", () => {
+    expect(scan.indexOf('if (ticket.status === "CHECKED_IN")')).toBeLessThan(scan.indexOf("tx.primaryEventSeatLifecycleLink.findUnique"));
+  });
 });
