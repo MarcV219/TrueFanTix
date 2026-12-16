@@ -22,7 +22,12 @@ export function BuyerSeatSelectionProvider({ layoutSnapshotId, children }: { lay
   const value = useMemo<ContextValue>(() => ({
     selection: layoutSnapshotId && selectionLayoutSnapshotId === layoutSnapshotId && seatIds.length ? { layoutSnapshotId, seatIds } : null,
     bestAvailableSelection: layoutSnapshotId && selectionLayoutSnapshotId === layoutSnapshotId && bestAvailableQuantity ? { layoutSnapshotId, quantity: bestAvailableQuantity } : null,
-    setSeatIds: (nextSeatIds) => { setSeatIds(nextSeatIds); setSelectionLayoutSnapshotId(layoutSnapshotId); if (nextSeatIds.length) setBestAvailableQuantity(null); },
+    setSeatIds: (nextSeatIds) => {
+      const normalizedSeatIds = [...new Set(nextSeatIds.map((seatId) => seatId.trim()).filter(Boolean))];
+      setSeatIds(normalizedSeatIds);
+      setSelectionLayoutSnapshotId(layoutSnapshotId);
+      if (normalizedSeatIds.length) setBestAvailableQuantity(null);
+    },
     setBestAvailableQuantity: (quantity) => { setBestAvailableQuantity(quantity && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null); setSelectionLayoutSnapshotId(layoutSnapshotId); if (quantity) setSeatIds([]); },
     clearSeatSelection: () => { setSeatIds([]); setBestAvailableQuantity(null); setSelectionLayoutSnapshotId(null); },
   }), [bestAvailableQuantity, layoutSnapshotId, seatIds, selectionLayoutSnapshotId]);
