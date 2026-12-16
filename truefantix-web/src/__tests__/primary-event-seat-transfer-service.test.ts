@@ -53,6 +53,16 @@ describe("primary event-seat transfer", () => {
     expect(tx.primaryEventSeatAssignment.updateMany).not.toHaveBeenCalled();
   });
 
+  it("fails closed when a persisted transfer audit payload substitutes the recipient ticket", async () => {
+    const { tx, service } = fixture({ replay: { ...input, priorTicketId: "ticket-1", newTicketId: "ticket-forged" } });
+
+    await expect(service.transfer(input)).rejects.toThrow("SEAT_TRANSFER_IDEMPOTENCY_CONFLICT");
+
+    expect(tx.primaryEventSeatAssignment.updateMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatLifecycleLink.update).not.toHaveBeenCalled();
+    expect(tx.primaryAdmissionTicket.update).not.toHaveBeenCalled();
+  });
+
   it("rejects a ticket-only/GA path with no EventSeat lifecycle link without mutation", async () => {
     const { tx, service } = fixture({ lifecycle: null });
     await expect(service.transfer(input)).rejects.toThrow("SEAT_TRANSFER_LIFECYCLE_MISSING");

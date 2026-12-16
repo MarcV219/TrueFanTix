@@ -65,7 +65,9 @@ function requestScope(input: TransferInput) {
 function matchingReplay(payload: unknown, scope: ReturnType<typeof requestScope>) {
   if (!payload || typeof payload !== "object") return false;
   const candidate = payload as Record<string, unknown>;
-  return Object.entries(scope).every(([key, value]) => candidate[key] === value) && typeof candidate.priorTicketId === "string" && typeof candidate.newTicketId === "string";
+  return Object.entries(scope).every(([key, value]) => candidate[key] === value)
+    && typeof candidate.priorTicketId === "string"
+    && candidate.newTicketId === scope.recipientTicketId;
 }
 
 /** Transfers one paid, unadmitted reserved seat to a pre-issued recipient ticket. */
