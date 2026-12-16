@@ -60,6 +60,17 @@ describe("paid event-seat admission lifecycle contract", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("replays the same lifecycle identity after PostgreSQL JSON storage changes key order", async () => {
+    const { tx, service } = fixture();
+    tx.primaryOutboxMessage.findUnique.mockResolvedValue({ payloadJson: {
+      admissionTicketId: input.admissionTicketId, eventSeatId: input.eventSeatId, orderLineId: input.orderLineId,
+      orderId: input.orderId, buyerUserId: input.buyerUserId, layoutSnapshotId: input.layoutSnapshotId,
+      eventId: input.eventId, organizerId: input.organizerId,
+    } });
+
+    await expect(service.link(input)).resolves.toMatchObject({ eventSeatId: input.eventSeatId, admissionTicketId: input.admissionTicketId, replayed: true });
+  });
+
   it.each([
     ["non-sold seat", "primaryEventSeatInventory"],
     ["ticket/order mismatch", "primaryAdmissionTicket"],
