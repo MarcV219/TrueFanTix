@@ -28,7 +28,14 @@ export function BuyerSeatSelectionProvider({ layoutSnapshotId, children }: { lay
       setSelectionLayoutSnapshotId(layoutSnapshotId);
       if (normalizedSeatIds.length) setBestAvailableQuantity(null);
     },
-    setBestAvailableQuantity: (quantity) => { setBestAvailableQuantity(quantity && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null); setSelectionLayoutSnapshotId(layoutSnapshotId); if (quantity) setSeatIds([]); },
+    setBestAvailableQuantity: (quantity) => {
+      const normalizedQuantity = quantity !== null && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null;
+      setBestAvailableQuantity(normalizedQuantity);
+      if (normalizedQuantity) {
+        setSelectionLayoutSnapshotId(layoutSnapshotId);
+        setSeatIds([]);
+      }
+    },
     clearSeatSelection: () => { setSeatIds([]); setBestAvailableQuantity(null); setSelectionLayoutSnapshotId(null); },
   }), [bestAvailableQuantity, layoutSnapshotId, seatIds, selectionLayoutSnapshotId]);
   return <BuyerSeatSelectionContext.Provider value={value}>{children}</BuyerSeatSelectionContext.Provider>;
