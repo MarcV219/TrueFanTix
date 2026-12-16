@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import PrimaryCheckoutPanel from "@/app/primary/events/[id]/primary-checkout-panel";
 import { BuyerSeatSelectionProvider, useBuyerSeatSelection } from "@/components/primary/buyer-seat-selection";
+import BuyerVenueMap from "@/components/primary/buyer-venue-map";
 import { apiFetch } from "@/lib/api-fetch";
 
 jest.mock("@/lib/api-fetch", () => ({ apiFetch: jest.fn() }));
@@ -118,5 +119,22 @@ describe("buyer selected-seat checkout", () => {
     await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(1));
     expect(mockedApiFetch.mock.calls[0][0]).toBe("/api/primary/events/event-1/checkout");
     expect(JSON.parse(String(mockedApiFetch.mock.calls[0][1]?.body))).not.toEqual(expect.objectContaining({ layoutSnapshotId: expect.anything(), holdToken: expect.anything(), seatIds: expect.anything() }));
+  });
+
+  it("does not send an unavailable map seat to the hold boundary", async () => {
+    const user = userEvent.setup();
+    mockedApiFetch.mockResolvedValueOnce({ ok: false, json: async () => ({ error: "CHECKOUT_STOPPED" }) } as Response);
+
+    render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={[{ id: "seat-sold", sectionCode: "ORCH", rowCode: "A", label: "A1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "SOLD" }]} /><PrimaryCheckoutPanel eventId="event-1" ticketTypes={[{ id: "ticket-1", name: "Reserved", description: null, currency: "cad", basePriceMinor: 2500, minimumPerOrder: 1, maximumPerOrder: 4, available: 4 }]} /></BuyerSeatSelectionProvider>);
+
+    await user.click(screen.getByRole("checkbox", { name: "Show unavailable" }));
+    const unavailableSeat = screen.getByRole("button", { name: /A1 · sold/ });
+    expect(unavailableSeat).toBeDisabled();
+    await user.click(unavailableSeat);
+    await user.click(screen.getByRole("button", { name: "Reserve and continue" }));
+
+    await waitFor(() => expect(mockedApiFetch).toHaveBeenCalledTimes(1));
+    expect(mockedApiFetch).toHaveBeenCalledWith("/api/primary/events/event-1/checkout", expect.any(Object));
+    expect(mockedApiFetch).not.toHaveBeenCalledWith("/api/primary/events/event-1/seats/hold", expect.any(Object));
   });
 });
