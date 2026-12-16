@@ -1,5 +1,5 @@
 import { PrimaryDomainError } from "@/lib/primary/organizer-service";
-import { normalizeVenueLayoutImport } from "@/lib/primary/venue-layout-service";
+import { normalizeVenueLayoutImport, PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 
 describe("primary venue layout import normalization", () => {
   const layout = () => ({ name: "  Small Hall  ", sections: [
@@ -69,6 +69,21 @@ describe("primary venue layout import normalization", () => {
       { code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "Lawn GA", capacity: 100 } },
       { code: "FLOOR", name: "Floor", kind: "GENERAL_ADMISSION", gaZone: { code: " ga ", name: "Floor GA", capacity: 100 } },
     ] })).toThrow("DUPLICATE_GA_ZONE_CODE");
+  });
+
+  it("rejects canonicalized duplicate GA zones before opening a draft persistence transaction", () => {
+    const db = { $transaction: jest.fn() };
+    const service = new PrimaryVenueLayoutService(db as never, {} as never);
+
+    expect(() => service.createDraft({
+      actor: { id: "organizer-user", role: "USER" }, organizerId: "organizer-1", requestId: "duplicate-ga-zones",
+      layout: { name: "Duplicate GA zones", sections: [
+        { code: "LAWN", name: "Lawn", kind: "GENERAL_ADMISSION", gaZone: { code: "GA", name: "Lawn GA", capacity: 100 } },
+        { code: "FLOOR", name: "Floor", kind: "GENERAL_ADMISSION", gaZone: { code: " ga ", name: "Floor GA", capacity: 100 } },
+      ] },
+    })).toThrow("DUPLICATE_GA_ZONE_CODE");
+
+    expect(db.$transaction).not.toHaveBeenCalled();
   });
 
   it("canonicalizes out-of-order sections, rows, and seat codes into one stable import", () => {
