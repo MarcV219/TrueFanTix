@@ -1,4 +1,5 @@
 jest.mock("@/lib/primary/authorization", () => ({
+  ...jest.requireActual("@/lib/primary/authorization"),
   authorizePrimaryEvent: jest.fn().mockResolvedValue({}),
 }));
 jest.mock("@/lib/primary/audit-outbox", () => ({
@@ -7,6 +8,9 @@ jest.mock("@/lib/primary/audit-outbox", () => ({
 
 import { PrimaryEventLayoutService, materializeEventLayoutInventory } from "@/lib/primary/event-layout-service";
 import { recordPrimaryAuditAndOutbox } from "@/lib/primary/audit-outbox";
+import { authorizePrimaryEvent, PrimaryAccessError } from "@/lib/primary/authorization";
+
+const mockedAuthorizePrimaryEvent = authorizePrimaryEvent as jest.MockedFunction<typeof authorizePrimaryEvent>;
 
 describe("primary event layout inventory materialization", () => {
   beforeEach(() => jest.clearAllMocks());
@@ -66,6 +70,38 @@ describe("primary event layout inventory materialization", () => {
     expect(inventory.zones[0].killedAt).not.toBe(zoneKilledAt);
     expect(inventory.seats[0]).toMatchObject({ label: "A1", accessibility: false });
     expect(inventory.zones[0]).toMatchObject({ capacity: 50, blockedReason: null });
+  });
+
+  it("rejects a foreign organizer binding before it can materialize a layout snapshot or inventory", async () => {
+    mockedAuthorizePrimaryEvent.mockRejectedValueOnce(new PrimaryAccessError("NOT_FOUND", 404));
+    const tx = {
+      $queryRaw: jest.fn(),
+      primaryEvent: { findFirst: jest.fn() },
+      primaryEventLayoutSnapshot: { findUnique: jest.fn(), create: jest.fn() },
+      primaryVenueLayout: { findFirst: jest.fn() },
+      primaryTicketType: { findFirst: jest.fn() },
+      primaryEventPriceTier: { create: jest.fn() },
+      primaryEventSeatInventory: { createMany: jest.fn() },
+      primaryEventGaZoneInventory: { createMany: jest.fn() },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventLayoutService(db as never, {} as never);
+
+    await expect(service.bindAndMaterialize({
+      actor: { id: "foreign-organizer-user", role: "USER" }, organizerId: "org-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: "foreign-bind",
+    })).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
+
+    expect(mockedAuthorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({
+      actor: { id: "foreign-organizer-user", role: "USER" }, organizerId: "org-1", eventId: "event-1", allowedRoles: ["OWNER", "EVENT_MANAGER"], allowPlatformAdmin: false,
+    }));
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    expect(tx.primaryEvent.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryEventLayoutSnapshot.create).not.toHaveBeenCalled();
+    expect(tx.primaryVenueLayout.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryEventPriceTier.create).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.createMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventGaZoneInventory.createMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
   it("replays a matching snapshot without mutating inventory or emitting new audit evidence", async () => {
