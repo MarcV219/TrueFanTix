@@ -31,6 +31,9 @@ const mockedAssertActiveHold = assertActivePaymentSeatHold as jest.MockedFunctio
 const mockedReservations = PrimaryReservationService as jest.MockedClass<typeof PrimaryReservationService>;
 const mockedOrders = PrimaryOrderService as jest.MockedClass<typeof PrimaryOrderService>;
 const mockedPayments = PrimaryPaymentService as jest.MockedClass<typeof PrimaryPaymentService>;
+const createReservationHold = jest.fn();
+const createOrder = jest.fn();
+const createPaymentAttempt = jest.fn();
 
 const context = { params: Promise.resolve({ id: "event-1" }) };
 const request = (body: unknown) => new Request("http://localhost/api/primary/events/event-1/checkout", {
@@ -43,6 +46,12 @@ describe("pilot reserved-seat checkout route", () => {
     mockedGate.mockResolvedValue({ ok: true, capability: {}, user: { id: "buyer-1", role: "USER" } } as never);
     findTicketType.mockResolvedValue({ id: "ticket-1", organizerId: "organizer-1" });
     findHeldSeats.mockResolvedValue([]);
+    createReservationHold.mockResolvedValue({ id: "reservation-1", expiresAt: new Date("2030-01-01T00:10:00.000Z") });
+    createOrder.mockResolvedValue({ id: "order-1", grossTotalMinor: 2500, currency: "cad" });
+    createPaymentAttempt.mockResolvedValue({ clientSecret: "secret-1" });
+    mockedReservations.mockImplementation(() => ({ createHold: createReservationHold }) as never);
+    mockedOrders.mockImplementation(() => ({ create: createOrder }) as never);
+    mockedPayments.mockImplementation(() => ({ createAttempt: createPaymentAttempt }) as never);
   });
 
   it("rejects a foreign hold token before reservation, order, or payment mutation", async () => {
@@ -94,5 +103,18 @@ describe("pilot reserved-seat checkout route", () => {
     expect(mockedReservations).not.toHaveBeenCalled();
     expect(mockedOrders).not.toHaveBeenCalled();
     expect(mockedPayments).not.toHaveBeenCalled();
+  });
+
+  it("carries an accepted hold scope through order creation into its payment binding", async () => {
+    findHeldSeats.mockResolvedValueOnce([{ id: "seat-1" }]);
+
+    const response = await POST(request({ ticketTypeId: "ticket-1", quantity: 1, idempotencyKey: "checkout-5", layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1"] }), context);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(expect.objectContaining({ ok: true, checkout: expect.objectContaining({ orderId: "order-1", reservationId: "reservation-1", clientSecret: "secret-1" }) }));
+    expect(createReservationHold).toHaveBeenCalledWith(expect.objectContaining({ organizerId: "organizer-1", eventId: "event-1", ticketTypeId: "ticket-1", quantity: 1 }));
+    expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ organizerId: "organizer-1", eventId: "event-1", reservationId: "reservation-1" }));
+    expect(createPaymentAttempt).toHaveBeenCalledWith(expect.objectContaining({ organizerId: "organizer-1", eventId: "event-1", orderId: "order-1", seatHoldBinding: expect.objectContaining({ layoutSnapshotId: "snapshot-1", holdToken: "hold-1", seatIds: ["seat-1"] }) }));
+    expect(createPaymentAttempt.mock.invocationCallOrder[0]).toBeGreaterThan(createOrder.mock.invocationCallOrder[0]);
   });
 });
