@@ -28,7 +28,7 @@ describe("primary event-seat transfer", () => {
     await expect(service.transfer(input)).resolves.toEqual({ eventSeatId: "seat-1", priorTicketId: "ticket-1", newTicketId: "ticket-2", replayed: false });
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
     expect(tx.primaryEventSeatAssignment.updateMany).toHaveBeenCalledWith({ where: { eventSeatId: "seat-1", organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", currentHolderUserId: "buyer-1", activeTicketId: "ticket-1" }, data: { currentHolderUserId: "buyer-2", activeTicketId: "ticket-2" } });
-    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({ where: { id: "seat-1", status: "SOLD", admittedAt: null, version: 4 }, data: { version: { increment: 1 } } });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({ where: { id: "seat-1", organizerId: "org-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "SOLD", admittedAt: null, version: 4 }, data: { version: { increment: 1 } } });
     expect(tx.primaryEventSeatLifecycleLink.update).toHaveBeenCalledWith({ where: { eventSeatId: "seat-1" }, data: { admissionTicketId: "ticket-2", orderLineId: "line-2" } });
     expect(tx.primaryAdmissionTicket.update).toHaveBeenCalledWith({ where: { id: "ticket-1" }, data: { status: "VOIDED", voidedAt: now, voidReason: "RESERVED_SEAT_TRANSFERRED" } });
     expect(tx.primaryEventSeatTransferHistory.create).toHaveBeenCalledWith({ data: { eventSeatId: "seat-1", fromUserId: "buyer-1", toUserId: "buyer-2", priorTicketId: "ticket-1", newTicketId: "ticket-2", requestKey: "transfer-1:event-seat-transferred" } });

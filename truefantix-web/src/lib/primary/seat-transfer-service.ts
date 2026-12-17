@@ -139,7 +139,7 @@ export class PrimaryEventSeatTransferService {
       });
       if (reassigned.count !== 1) throw new PrimaryDomainError("SEAT_TRANSFER_CONCURRENT_MODIFICATION");
       const versioned = await tx.primaryEventSeatInventory.updateMany({
-        where: { id: scope.eventSeatId, status: "SOLD", admittedAt: null, version: seat.version },
+        where: { id: scope.eventSeatId, organizerId: scope.organizerId, eventId: scope.eventId, layoutSnapshotId: scope.layoutSnapshotId, status: "SOLD", admittedAt: null, version: seat.version },
         data: { version: { increment: 1 } },
       });
       if (versioned.count !== 1) throw new PrimaryDomainError("SEAT_TRANSFER_CONCURRENT_MODIFICATION");
