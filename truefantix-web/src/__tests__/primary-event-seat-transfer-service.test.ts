@@ -47,6 +47,19 @@ describe("primary event-seat transfer", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("short-circuits a verified transfer replay before reading reserved-seat lifecycle state", async () => {
+    const replay = { newTicketId: "ticket-2", priorTicketId: "ticket-1", recipientTicketId: input.recipientTicketId, recipientUserId: input.recipientUserId, actorUserId: input.actorUserId, eventSeatId: input.eventSeatId, layoutSnapshotId: input.layoutSnapshotId, eventId: input.eventId, organizerId: input.organizerId };
+    const { tx, service } = fixture({ replay });
+
+    await expect(service.transfer(input)).resolves.toEqual({ eventSeatId: "seat-1", priorTicketId: "ticket-1", newTicketId: "ticket-2", replayed: true });
+
+    expect(tx.primaryEventSeatLifecycleLink.findUnique).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatAssignment.findUnique).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryAdmissionTicket.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatTransferHistory.create).not.toHaveBeenCalled();
+  });
+
   it("fails closed when a request key is replayed for a different recipient scope", async () => {
     const { tx, service } = fixture({ replay: { ...input, recipientUserId: "buyer-3", priorTicketId: "ticket-1", newTicketId: "ticket-2" } });
     await expect(service.transfer(input)).rejects.toThrow("SEAT_TRANSFER_IDEMPOTENCY_CONFLICT");
