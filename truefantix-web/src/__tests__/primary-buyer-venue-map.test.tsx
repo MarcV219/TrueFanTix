@@ -64,6 +64,24 @@ describe("buyer venue map", () => {
     expect(screen.getByTestId("selection")).toHaveTextContent('{"exact":null,"best":null}');
   });
 
+  it("keeps keyboard focus while announcing that a snapshot change cleared an exact-seat selection", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-1"><BuyerVenueMap seats={seats} /></BuyerSeatSelectionProvider>);
+    const selectedSeat = screen.getByRole("button", { name: /A1 · available/ });
+
+    selectedSeat.focus();
+    await user.keyboard(" ");
+    expect(selectedSeat).toHaveFocus();
+    expect(selectedSeat).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status", { name: "Selected seats" })).toHaveTextContent("1 selected");
+
+    rerender(<BuyerSeatSelectionProvider layoutSnapshotId="snapshot-2"><BuyerVenueMap seats={seats} /></BuyerSeatSelectionProvider>);
+
+    await waitFor(() => expect(selectedSeat).toHaveAttribute("aria-pressed", "false"));
+    expect(selectedSeat).toHaveFocus();
+    expect(screen.getByRole("status", { name: "Selected seats" })).toHaveTextContent("0 selected");
+  });
+
   it("clears a selected seat from the map and checkout boundary when a refresh marks it held", async () => {
     function SelectionBoundary() {
       const selection = useBuyerSeatSelection();
