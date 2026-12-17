@@ -54,6 +54,7 @@ export default function BuyerVenueMap({ seats }: Props) {
     }
     return [...grouped.entries()];
   }, [visibleSeats]);
+  const hasActiveFilters = accessibleOnly || companionOnly || aisleOnly || hideObstructed || showUnavailable;
 
   if (seats.length === 0) return null;
 
@@ -62,6 +63,14 @@ export default function BuyerVenueMap({ seats }: Props) {
     const nextSelectedIds = selectedIds.includes(seat.id) ? selectedIds.filter((id) => id !== seat.id) : [...selectedIds, seat.id];
     setSelectedIds(nextSelectedIds);
     selection?.setSeatIds(nextSelectedIds);
+  }
+
+  function clearFilters() {
+    setAccessibleOnly(false);
+    setCompanionOnly(false);
+    setAisleOnly(false);
+    setHideObstructed(false);
+    setShowUnavailable(false);
   }
 
   return <section className="mt-6 rounded-2xl border border-blue-200 bg-blue-50/30 p-5" aria-label="Buyer venue map">
@@ -76,7 +85,7 @@ export default function BuyerVenueMap({ seats }: Props) {
       <label className="flex items-center gap-2"><input type="checkbox" checked={hideObstructed} onChange={(event) => setHideObstructed(event.target.checked)} />Hide obstructed-view seats</label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={showUnavailable} onChange={(event) => setShowUnavailable(event.target.checked)} />Show unavailable</label>
     </fieldset>
-    <p className="mt-3 text-xs text-slate-600" role="status" aria-label="Visible seats" aria-atomic="true">{visibleSeats.length} seat(s) shown</p>
+    <div className="mt-3 flex flex-wrap items-center gap-3"><p className="text-xs text-slate-600" role="status" aria-label="Visible seats" aria-atomic="true">{visibleSeats.length} seat(s) shown</p><button type="button" className={`text-xs font-semibold ${hasActiveFilters ? "text-blue-800 underline underline-offset-2" : "cursor-default text-slate-500"}`} aria-disabled={!hasActiveFilters} onClick={clearFilters}>Clear seat filters</button></div>
     {rows.length === 0 ? <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-600">No seats match these filters.</p> : <div className="mt-4 space-y-3" aria-label="Venue map seats">
       {rows.map(([key, rowSeats]) => <div key={key} className="flex flex-wrap items-center gap-2"><span className="w-16 text-xs font-bold">{rowSeats[0].sectionCode} · {rowSeats[0].rowCode}</span><div className="flex flex-wrap gap-1">{rowSeats.map((seat) => {
         const available = seat.status === "AVAILABLE";

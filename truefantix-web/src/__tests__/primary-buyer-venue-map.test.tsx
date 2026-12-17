@@ -181,6 +181,30 @@ describe("buyer venue map", () => {
     expect(screen.getByRole("status", { name: "Selected seats" })).toHaveTextContent("1 selected");
   });
 
+  it("clears active filters from a keyboard-reachable recovery control without clearing the current selection", async () => {
+    const user = userEvent.setup();
+    render(<BuyerVenueMap seats={[
+      { ...seats[0], isAisle: false },
+      { ...seats[1], id: "a3", label: "A3", isAisle: true },
+    ]} />);
+
+    const selected = screen.getByRole("button", { name: /A1 · available · accessible, companion allowed/ });
+    await user.click(selected);
+    await user.click(screen.getByRole("checkbox", { name: "Accessible seats" }));
+    await user.click(screen.getByRole("checkbox", { name: "Aisle seats" }));
+    expect(screen.getByRole("status", { name: "Visible seats" })).toHaveTextContent("0 seat(s) shown");
+
+    const clearFilters = screen.getByRole("button", { name: "Clear seat filters" });
+    clearFilters.focus();
+    await user.keyboard(" ");
+
+    expect(clearFilters).toHaveFocus();
+    expect(screen.getByRole("status", { name: "Visible seats" })).toHaveTextContent("2 seat(s) shown");
+    expect(screen.getByRole("status", { name: "Selected seats" })).toHaveTextContent("1 selected");
+    expect(screen.getByRole("button", { name: /A1 · available · accessible, companion allowed/ })).toHaveAttribute("aria-pressed", "true");
+    expect(clearFilters).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("filters to companion-eligible seats without exposing unavailable or non-companion inventory", async () => {
     const user = userEvent.setup();
     render(<BuyerVenueMap seats={seats} />);
