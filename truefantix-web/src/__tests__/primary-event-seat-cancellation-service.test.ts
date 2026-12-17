@@ -10,8 +10,9 @@ const input = { actor: { id: "manager-1", role: "USER" as const }, organizerId: 
 type TestSeat = { id: string; eventId: string; status: "SOLD" | "CANCELLED" | "HELD"; admittedAt: Date | null; cancellationKey: string | null };
 const sold = (id: string): TestSeat => ({ id, eventId: "event-1", status: "SOLD", admittedAt: null, cancellationKey: null });
 
-function fixture(seats: TestSeat[] = [sold("seat-1"), sold("seat-2")], changedCount = seats.length) {
+function fixture(seats: TestSeat[] = [sold("seat-1"), sold("seat-2")], changedCount = seats.length, replay: unknown = null) {
   const tx = {
+    primaryOutboxMessage: { findUnique: jest.fn().mockResolvedValue(replay === null ? null : { payloadJson: replay }) },
     primaryEventSeatInventory: {
       findMany: jest.fn().mockImplementation(({ where }: { where: { cancellationKey?: string } }) =>
         where.cancellationKey ? seats.filter((seat) => seat.cancellationKey === where.cancellationKey) : seats),
@@ -54,6 +55,29 @@ describe("primary event-seat cancellation", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("short-circuits a matching durable cancellation replay before reserved-seat inventory reads or mutations", async () => {
+    const replay = { organizerId: "org-1", eventId: "event-1", actorUserId: "manager-1", seatIds: ["seat-1", "seat-2"], cancellationKey: "cancel-1", refundId: "refund-1" };
+    const { tx, service } = fixture(undefined, undefined, replay);
+
+    await expect(service.cancelSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], cancellationKey: "cancel-1", replayed: true });
+
+    expect(tx.primaryOutboxMessage.findUnique).toHaveBeenCalledWith({ where: { idempotencyKey: "request-1:event-seats-cancelled" }, select: { payloadJson: true } });
+    expect(tx.primaryEventSeatInventory.findMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("rejects a durable cancellation replay whose scope differs before reserved-seat inventory access", async () => {
+    const replay = { organizerId: "org-1", eventId: "event-1", actorUserId: "manager-1", seatIds: ["seat-1", "seat-2"], cancellationKey: "cancel-1", refundId: "refund-other" };
+    const { tx, service } = fixture(undefined, undefined, replay);
+
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("SEAT_CANCELLATION_IDEMPOTENCY_CONFLICT");
+
+    expect(tx.primaryEventSeatInventory.findMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it("replays an identical prior cancellation without a second inventory or audit mutation", async () => {
     const seats = ["seat-1", "seat-2"].map((id) => ({ id, eventId: "event-1", status: "CANCELLED" as const, admittedAt: null, cancellationKey: "cancel-1" }));
     const { tx, service } = fixture(seats);
@@ -83,6 +107,7 @@ describe("primary event-seat cancellation", () => {
     let releaseObserved!: () => void;
     const bothObserved = new Promise<void>((resolve) => { releaseObserved = resolve; });
     const tx = {
+      primaryOutboxMessage: { findUnique: jest.fn().mockResolvedValue(null) },
       primaryEventSeatInventory: {
         findMany: jest.fn().mockImplementation(async () => {
           const observed = inventory.map((seat) => ({ ...seat }));

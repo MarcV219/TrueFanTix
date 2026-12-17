@@ -6,6 +6,7 @@ import { PrimaryDomainError } from "./organizer-service";
 
 type CancelableSeat = { id: string; eventId: string; status: "SOLD" | "CANCELLED" | "HELD" | "AVAILABLE" | "BLOCKED" | "PRODUCTION_KILLED"; admittedAt: Date | null; cancellationKey: string | null };
 type SeatCancellationTx = {
+  primaryOutboxMessage: { findUnique(args: object): Promise<{ payloadJson: unknown } | null> };
   primaryEventSeatInventory: {
     findMany(args: object): Promise<CancelableSeat[]>;
     updateMany(args: object): Promise<{ count: number }>;
@@ -20,6 +21,17 @@ function selection(seatIds: string[]) {
   if (new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
 }
 
+function matchingReplay(payload: unknown, scope: { organizerId: string; eventId: string; actorUserId: string; seatIds: string[]; cancellationKey: string; refundId: string | null }) {
+  if (!payload || typeof payload !== "object") return false;
+  const candidate = payload as Record<string, unknown>;
+  return candidate.organizerId === scope.organizerId
+    && candidate.eventId === scope.eventId
+    && candidate.actorUserId === scope.actorUserId
+    && candidate.cancellationKey === scope.cancellationKey
+    && candidate.refundId === scope.refundId
+    && JSON.stringify(candidate.seatIds) === JSON.stringify(scope.seatIds);
+}
+
 /** Cancels only unscanned sold seats; the same cancellation key is a no-write replay. */
 export class PrimaryEventSeatCancellationService {
   constructor(private readonly db: SeatCancellationDb, private readonly capability: PrimaryPreflightCapability, private readonly clock: () => Date = () => new Date()) {}
@@ -30,9 +42,17 @@ export class PrimaryEventSeatCancellationService {
     if (!cancellationKey) throw new PrimaryDomainError("SEAT_CANCELLATION_KEY_REQUIRED");
     const requestId = input.requestId.trim();
     if (!requestId) throw new PrimaryDomainError("SEAT_CANCELLATION_REQUEST_REQUIRED");
+    const refundId = input.refundId ?? null;
+    const replayScope = { organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, seatIds: input.seatIds, cancellationKey, refundId };
+    const idempotencyKey = `${requestId}:event-seats-cancelled`;
     const cancelledAt = this.clock();
     return this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
+      const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
+      if (replay) {
+        if (!matchingReplay(replay.payloadJson, replayScope)) throw new PrimaryDomainError("SEAT_CANCELLATION_IDEMPOTENCY_CONFLICT");
+        return { eventId: input.eventId, seatIds: input.seatIds, cancellationKey, replayed: true };
+      }
       const priorScope = await tx.primaryEventSeatInventory.findMany({
         where: { organizerId: input.organizerId, eventId: input.eventId, cancellationKey },
         select: { id: true },
@@ -63,8 +83,8 @@ export class PrimaryEventSeatCancellationService {
         after: { organizerId: input.organizerId, eventId: input.eventId, status: "CANCELLED", quantity: input.seatIds.length },
         requestId,
         topic: "primary.event-seat.cancelled",
-        payload: { organizerId: input.organizerId, eventId: input.eventId, seatIds: input.seatIds, cancellationKey, refundId: input.refundId ?? null },
-        idempotencyKey: `${requestId}:event-seats-cancelled`,
+        payload: replayScope,
+        idempotencyKey,
       });
       return { eventId: input.eventId, seatIds: input.seatIds, cancellationKey, cancelledAt, replayed: false };
     }, { isolationLevel: "Serializable" });
