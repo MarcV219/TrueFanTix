@@ -257,7 +257,7 @@ describe("event seat hold contract", () => {
     })).resolves.toMatchObject({ seatIds: ["seat-1"] });
 
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "HELD", holdExpiresAt: { lte: now } },
       data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
   });

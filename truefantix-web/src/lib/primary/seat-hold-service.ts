@@ -39,9 +39,9 @@ const versionedAvailable = (selected: readonly ReservableEventSeat[]) => selecte
 export class PrimaryEventSeatHoldService {
   constructor(private readonly db: SeatHoldDb, private readonly clock: () => Date = () => new Date()) {}
 
-  private reclaimExpiredInTransaction(tx: SeatHoldTx, eventId: string, now: Date) {
+  private reclaimExpiredInTransaction(tx: SeatHoldTx, eventId: string, now: Date, layoutSnapshotId?: string) {
     return tx.primaryEventSeatInventory.updateMany({
-      where: { eventId, status: "HELD", holdExpiresAt: { lte: now } },
+      where: { eventId, ...(layoutSnapshotId ? { layoutSnapshotId } : {}), status: "HELD", holdExpiresAt: { lte: now } },
       data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
   }
@@ -54,7 +54,7 @@ export class PrimaryEventSeatHoldService {
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
     return this.db.$transaction(async (tx) => {
-      await this.reclaimExpiredInTransaction(tx, input.eventId, now);
+      await this.reclaimExpiredInTransaction(tx, input.eventId, now, input.layoutSnapshotId);
       const inventory = await tx.primaryEventSeatInventory.findMany({
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: seatIds } },
         select: { id: true, eventId: true, layoutSnapshotId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true, version: true },
@@ -78,7 +78,7 @@ export class PrimaryEventSeatHoldService {
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
     return this.db.$transaction(async (tx) => {
-      await this.reclaimExpiredInTransaction(tx, input.eventId, now);
+      await this.reclaimExpiredInTransaction(tx, input.eventId, now, input.layoutSnapshotId);
       const inventory = await tx.primaryEventSeatInventory.findMany({
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, status: "AVAILABLE" },
         select: { id: true, eventId: true, layoutSnapshotId: true, sectionCode: true, rowCode: true, seatCode: true, status: true, updatedAt: true, version: true },

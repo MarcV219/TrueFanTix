@@ -66,7 +66,7 @@ describe("primary event exact-seat holds", () => {
       .rejects.toThrow("EXACT_SEAT_UNAVAILABLE");
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
-      where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "HELD", holdExpiresAt: { lte: now } },
       data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
   });
@@ -149,7 +149,7 @@ describe("primary event exact-seat holds", () => {
     await expect(service.createExactHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", seatIds: ["seat-1"], holdToken: "reclaimed", expiresAt }))
       .resolves.toMatchObject({ seatIds: ["seat-1"] });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "HELD", holdExpiresAt: { lte: now } },
       data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
     expect(inventory[0]).toMatchObject({ status: "HELD", holdToken: "reclaimed", holdExpiresAt: expiresAt });
@@ -179,9 +179,39 @@ describe("primary event exact-seat holds", () => {
     await expect(service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 1, holdToken: "best-reclaimed", expiresAt }))
       .resolves.toMatchObject({ seatIds: ["seat-1"] });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { eventId: "event-1", status: "HELD", holdExpiresAt: { lte: now } },
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "HELD", holdExpiresAt: { lte: now } },
       data: { status: "AVAILABLE", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
     expect(inventory.find((item) => item.id === "seat-1")).toMatchObject({ status: "HELD", holdToken: "best-reclaimed", holdExpiresAt: expiresAt });
+  });
+
+  it("does not reclaim an expired hold from a foreign snapshot while creating a best-available hold", async () => {
+    const inventory = [
+      { ...seat("seat-1"), holdToken: null as string | null, holdExpiresAt: null as Date | null },
+      { ...seat("foreign", "HELD"), layoutSnapshotId: "snapshot-other", holdToken: "foreign-expired", holdExpiresAt: new Date("2026-12-12T11:59:00.000Z") },
+    ];
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockImplementation(async () => inventory.map(({ holdToken: _holdToken, holdExpiresAt: _holdExpiresAt, ...item }) => ({ ...item }))),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
+          const matching = inventory.filter((item) => item.eventId === where.eventId
+            && (!where.layoutSnapshotId || item.layoutSnapshotId === where.layoutSnapshotId)
+            && item.status === where.status
+            && (!where.holdExpiresAt || (item.holdExpiresAt && item.holdExpiresAt <= where.holdExpiresAt.lte))
+            && (!where.OR || where.OR.some((candidate: { id: string; version: number }) => candidate.id === item.id && candidate.version === item.version)));
+          matching.forEach((item) => Object.assign(item, data, data.version?.increment ? { version: item.version + data.version.increment } : {}));
+          return { count: matching.length };
+        }),
+      },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    await expect(service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 1, holdToken: "best-1", expiresAt }))
+      .resolves.toMatchObject({ seatIds: ["seat-1"] });
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: expect.objectContaining({ eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "HELD" }),
+    }));
+    expect(inventory.find((item) => item.id === "foreign")).toMatchObject({ status: "HELD", holdToken: "foreign-expired" });
   });
 });
