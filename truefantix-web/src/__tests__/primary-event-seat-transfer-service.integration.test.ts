@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { requirePrimaryPreflight } from "@/lib/primary/config";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
+import { PrimaryEventSeatCancellationService } from "@/lib/primary/seat-cancellation-service";
 import { PrimaryEventSeatTransferService } from "@/lib/primary/seat-transfer-service";
 
 const databaseUrl = process.env.PRIMARY_INTEGRATION_DATABASE_URL;
@@ -22,6 +23,7 @@ if (!databaseUrl) {
     } as NodeJS.ProcessEnv);
     const layouts = new PrimaryEventLayoutService(db, capability);
     const transfers = new PrimaryEventSeatTransferService(db as never, capability);
+    const cancellations = new PrimaryEventSeatCancellationService(db as never, capability);
     const runId = `${process.pid}-${Date.now()}`;
     let sequence = 0;
     type TicketScope = { organizer: { id: string }; event: { id: string }; ticketType: { id: string } };
@@ -94,7 +96,7 @@ if (!databaseUrl) {
       await db.primaryEventSeatInventory.update({ where: { id: seat.id }, data: { status: "SOLD" } });
       await db.primaryEventSeatLifecycleLink.create({ data: { organizerId: organizer.id, eventId: event.id, layoutSnapshotId: bound.snapshot.id, eventSeatId: seat.id, orderLineId: source.line.id, admissionTicketId: source.ticket.id } });
       await db.primaryEventSeatAssignment.create({ data: { organizerId: organizer.id, eventId: event.id, layoutSnapshotId: bound.snapshot.id, eventSeatId: seat.id, currentHolderUserId: sender.id, activeTicketId: source.ticket.id } });
-      return { organizer, event, ticketType, bound, seat, sender, source };
+      return { owner, organizer, event, ticketType, bound, seat, sender, source };
     }
 
     afterAll(async () => { await db.$disconnect(); await pool.end(); });
@@ -139,6 +141,29 @@ if (!databaseUrl) {
         { id: [replacementA.ticket.id, replacementB.ticket.id].sort()[0], status: "ISSUED" },
         { id: [replacementA.ticket.id, replacementB.ticket.id].sort()[1], status: "ISSUED" },
       ]);
+    });
+
+    it("preserves the transferred EventSeat identity and version after refund cancellation rejects a later transfer", async () => {
+      const scope = await seed();
+      const recipient = await user("refund-recipient");
+      const replacement = await ticketFor(scope, recipient, `refund-recipient-${sequence}`);
+      const input = { organizerId: scope.organizer.id, eventId: scope.event.id, layoutSnapshotId: scope.bound.snapshot.id, eventSeatId: scope.seat.id, actorUserId: scope.sender.id, recipientUserId: recipient.id, recipientTicketId: replacement.ticket.id, requestId: `transfer-before-refund-${runId}-${sequence}` };
+
+      await expect(transfers.transfer(input)).resolves.toMatchObject({ replayed: false, newTicketId: replacement.ticket.id });
+      await expect(cancellations.cancelSoldSeats({
+        actor: { id: scope.owner.id, role: scope.owner.role }, organizerId: scope.organizer.id, eventId: scope.event.id,
+        seatIds: [scope.seat.id], cancellationKey: `refund:${runId}:${sequence}`, refundId: `refund-${runId}-${sequence}`, requestId: `refund-cancel-${runId}-${sequence}`,
+      })).resolves.toMatchObject({ replayed: false, seatIds: [scope.seat.id] });
+
+      await expect(transfers.transfer({ ...input, requestId: `transfer-after-refund-${runId}-${sequence}` }))
+        .rejects.toMatchObject({ code: "SEAT_TRANSFER_NOT_ALLOWED" });
+      await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: scope.seat.id }, select: { status: true, version: true } }))
+        .resolves.toEqual({ status: "CANCELLED", version: 2 });
+      await expect(db.primaryEventSeatAssignment.findUniqueOrThrow({ where: { eventSeatId: scope.seat.id }, select: { currentHolderUserId: true, activeTicketId: true } }))
+        .resolves.toEqual({ currentHolderUserId: recipient.id, activeTicketId: replacement.ticket.id });
+      await expect(db.primaryEventSeatLifecycleLink.findUniqueOrThrow({ where: { eventSeatId: scope.seat.id }, select: { admissionTicketId: true } }))
+        .resolves.toEqual({ admissionTicketId: replacement.ticket.id });
+      expect(await db.primaryEventSeatTransferHistory.count({ where: { eventSeatId: scope.seat.id } })).toBe(1);
     });
   });
 }
