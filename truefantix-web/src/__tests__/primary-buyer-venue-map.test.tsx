@@ -45,6 +45,30 @@ describe("buyer venue map", () => {
     expect(visibleSeats).toHaveTextContent("3 seat(s) shown");
   });
 
+  it("preserves a keyboard-selected seat while an accessibility filter hides it and restores its pressed state", async () => {
+    const user = userEvent.setup();
+    render(<BuyerVenueMap seats={seats} />);
+    const selectedSeat = screen.getByRole("button", { name: /A2 · available/ });
+    const accessibleOnly = screen.getByRole("checkbox", { name: "Accessible seats" });
+
+    selectedSeat.focus();
+    await user.keyboard(" ");
+    expect(selectedSeat).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status", { name: "Selected seats" })).toHaveTextContent("1 selected");
+
+    accessibleOnly.focus();
+    await user.keyboard(" ");
+    expect(accessibleOnly).toHaveFocus();
+    expect(screen.queryByRole("button", { name: /A2 · available/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Visible seats" })).toHaveTextContent("1 seat(s) shown");
+    expect(screen.getByRole("status", { name: "Selected seats" })).toHaveTextContent("1 selected");
+
+    await user.keyboard(" ");
+    expect(accessibleOnly).toHaveFocus();
+    expect(screen.getByRole("button", { name: /A2 · available/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status", { name: "Visible seats" })).toHaveTextContent("2 seat(s) shown");
+  });
+
   it("passes the selected snapshot-scoped seat IDs to the checkout selection boundary", async () => {
     function SelectionBoundary() {
       const selection = useBuyerSeatSelection();
