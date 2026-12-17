@@ -9,6 +9,11 @@ type BindingTx = {
 };
 type BindingDb = { $transaction<T>(fn: (tx: BindingTx) => Promise<T>, options: { isolationLevel: "Serializable" }): Promise<T> };
 type ActiveSeatReader = Pick<BindingTx, "primaryEventSeatInventory">;
+const SERIALIZABLE_RETRY_COUNT = 1;
+
+const isSerializableConflict = (error: unknown) => (
+  typeof error === "object" && error !== null && "code" in error && error.code === "P2034"
+);
 
 export async function assertActivePaymentSeatHold(reader: ActiveSeatReader, input: ActivePaymentSeatHoldInput) {
   if (!input.layoutSnapshotId || !input.holdToken || !input.seatIds.length || new Set(input.seatIds).size !== input.seatIds.length) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_INVALID");
@@ -45,6 +50,17 @@ export class PrimaryPaymentSeatHoldBindingService {
   constructor(private readonly db: BindingDb) {}
   bind(input: PaymentSeatHoldBindingInput) {
     if (!input.paymentAttemptId || !input.layoutSnapshotId || !input.holdToken || !input.seatIds.length || new Set(input.seatIds).size !== input.seatIds.length) throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_INVALID");
-    return this.db.$transaction((tx) => bindPaymentSeatHoldInTransaction(tx, input), { isolationLevel: "Serializable" });
+    return this.bindWithSerializableRetry(input);
+  }
+
+  private async bindWithSerializableRetry(input: PaymentSeatHoldBindingInput) {
+    for (let attempt = 0; attempt <= SERIALIZABLE_RETRY_COUNT; attempt += 1) {
+      try {
+        return await this.db.$transaction((tx) => bindPaymentSeatHoldInTransaction(tx, input), { isolationLevel: "Serializable" });
+      } catch (error) {
+        if (!isSerializableConflict(error) || attempt === SERIALIZABLE_RETRY_COUNT) throw error;
+      }
+    }
+    throw new PrimaryDomainError("PAYMENT_SEAT_HOLD_BINDING_RETRY_EXHAUSTED");
   }
 }

@@ -122,4 +122,14 @@ describe("primary payment seat-hold binding contract", () => {
 
     await expect(service.bind(input)).resolves.toEqual(expect.objectContaining({ replayed: true }));
   });
+
+  it("retries one serializable transaction conflict before binding the active hold", async () => {
+    const { tx, db, service } = fixture();
+    db.$transaction.mockRejectedValueOnce({ code: "P2034" });
+
+    await expect(service.bind(input)).resolves.toEqual(expect.objectContaining({ replayed: false }));
+
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(tx.primaryPaymentSeatHoldBinding.create).toHaveBeenCalledTimes(1);
+  });
 });
