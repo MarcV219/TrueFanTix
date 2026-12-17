@@ -105,6 +105,49 @@ describe("primary event-seat cancellation", () => {
     }));
   });
 
+  it("rolls back a post-mutation serializable abort before committing the retry exactly once", async () => {
+    const inventory = [{ ...sold("seat-1"), version: 0 }];
+    let attempts = 0;
+    let committedTransitions = 0;
+    const db = {
+      $transaction: jest.fn(async (callback: (transaction: {
+        primaryOutboxMessage: { findUnique(args: object): Promise<null> };
+        primaryEventSeatInventory: {
+          findMany(args: { where: { cancellationKey?: string } }): Promise<typeof inventory>;
+          updateMany(args: { where: { eventId: string; id: { in: string[] }; status: "SOLD"; admittedAt: null }; data: { status: "CANCELLED"; cancellationKey: string; cancelledAt: Date; version: { increment: number } } }): Promise<{ count: number }>;
+        };
+      }) => Promise<unknown>) => {
+        const working = inventory.map((seat) => ({ ...seat }));
+        const tx = {
+          primaryOutboxMessage: { findUnique: jest.fn().mockResolvedValue(null) },
+          primaryEventSeatInventory: {
+            findMany: jest.fn().mockImplementation(async ({ where }) =>
+              where.cancellationKey ? working.filter((seat) => seat.cancellationKey === where.cancellationKey) : working),
+            updateMany: jest.fn().mockImplementation(async ({ where, data }) => {
+              const eligible = working.filter((seat) => seat.eventId === where.eventId && where.id.in.includes(seat.id) && seat.status === where.status && seat.admittedAt === where.admittedAt);
+              eligible.forEach((seat) => Object.assign(seat, data, { version: seat.version + data.version.increment }));
+              return { count: eligible.length };
+            }),
+          },
+        };
+        const result = await callback(tx);
+        attempts += 1;
+        if (attempts === 1) throw Object.assign(new Error("serialization failure after callback"), { code: "P2034" });
+        inventory.splice(0, inventory.length, ...working);
+        committedTransitions += 1;
+        return result;
+      }),
+    };
+    const service = new PrimaryEventSeatCancellationService(db as never, {} as never, () => now);
+
+    await expect(service.cancelSoldSeats({ ...input, seatIds: ["seat-1"] })).resolves.toEqual(expect.objectContaining({ replayed: false }));
+
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(committedTransitions).toBe(1);
+    expect(inventory).toEqual([expect.objectContaining({ status: "CANCELLED", cancellationKey: "cancel-1", version: 1 })]);
+    expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects reuse of a cancellation key for a different seat scope before mutation", async () => {
     const seats = [
       { ...sold("seat-1"), status: "CANCELLED" as const, cancellationKey: "cancel-1" },
