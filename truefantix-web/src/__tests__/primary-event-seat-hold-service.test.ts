@@ -36,6 +36,16 @@ describe("primary event exact-seat holds", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects a blank best-available snapshot scope before opening a transaction or mutating inventory", () => {
+    const { tx, db, service } = fixture([seat("seat-1")]);
+
+    expect(() => service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: " ", quantity: 1, holdToken: "hold-1", expiresAt }))
+      .toThrow("SEAT_HOLD_SCOPE_REQUIRED");
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.findMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+  });
+
   it("holds every requested available seat in one serializable conditional write", async () => {
     const { tx, db, service } = fixture([seat("seat-1"), seat("seat-2")]);
 

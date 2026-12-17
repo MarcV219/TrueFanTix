@@ -21,6 +21,9 @@ const holdQuantity = (value: number) => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new PrimaryDomainError("INVALID_SEAT_QUANTITY");
   return value;
 };
+const holdScope = (eventId: string, layoutSnapshotId: string) => {
+  if (!eventId.trim() || !layoutSnapshotId.trim()) throw new PrimaryDomainError("SEAT_HOLD_SCOPE_REQUIRED");
+};
 const exactSeatIds = (value: readonly string[]) => {
   if (value.length === 0 || value.some((seatId) => !seatId.trim() || seatId !== seatId.trim())) throw new PrimaryDomainError("SEAT_SELECTION_REQUIRED");
   if (new Set(value).size !== value.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
@@ -45,6 +48,7 @@ export class PrimaryEventSeatHoldService {
 
   createExactHold(input: { eventId: string; layoutSnapshotId: string; seatIds: string[]; holdToken: string; expiresAt: Date }) {
     const token = holdToken(input.holdToken);
+    holdScope(input.eventId, input.layoutSnapshotId);
     const seatIds = exactSeatIds(input.seatIds);
     const now = this.clock();
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
@@ -68,6 +72,7 @@ export class PrimaryEventSeatHoldService {
 
   createBestAvailableHold(input: { eventId: string; layoutSnapshotId: string; quantity: number; holdToken: string; expiresAt: Date }) {
     const token = holdToken(input.holdToken);
+    holdScope(input.eventId, input.layoutSnapshotId);
     const quantity = holdQuantity(input.quantity);
     const now = this.clock();
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
