@@ -92,7 +92,10 @@ export class PrimaryEventSeatAdmissionLifecycleService {
             return { ...expected, linkId: link.id, replayed: false };
           }, { isolationLevel: "Serializable" });
         } catch (error) {
-          if (isRetryableLifecycleError(error) && attempt < 4) continue;
+          if (isRetryableLifecycleError(error)) {
+            if (attempt < 4) continue;
+            throw new PrimaryDomainError("SEAT_LIFECYCLE_RETRY_EXHAUSTED");
+          }
           throw error;
         }
       }

@@ -84,6 +84,16 @@ describe("paid event-seat admission lifecycle contract", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("fails with a stable error after exhausting transient lifecycle-link retries", async () => {
+    const { db, service } = fixture();
+    db.$transaction.mockRejectedValue(Object.assign(new Error("serialization failure"), { code: "P2034" }));
+
+    await expect(service.link(input)).rejects.toThrow("SEAT_LIFECYCLE_RETRY_EXHAUSTED");
+
+    expect(db.$transaction).toHaveBeenCalledTimes(5);
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["non-sold seat", "primaryEventSeatInventory"],
     ["ticket/order mismatch", "primaryAdmissionTicket"],
