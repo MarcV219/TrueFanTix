@@ -243,7 +243,7 @@ export default function VenueLayoutEditor({ organizers, events = [], busy = fals
           </div>)}
         </div>
       </div>
-      <p className="mt-2 text-xs text-slate-600">{rows.length} row(s) · {rows.reduce((total, count) => total + count, 0)} seats · purple indicates accessible; amber indicates obstructed view.</p>
+      <p aria-live="polite" aria-atomic="true" className="mt-2 text-xs text-slate-600">{rows.length} row(s) · {rows.reduce((total, count) => total + count, 0)} seats · purple indicates accessible; amber indicates obstructed view.</p>
       <fieldset className="mt-4 grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
         <legend className="px-1 text-sm font-semibold">Seat {selectedSeat} settings</legend>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedFlags.accessibility} onChange={(event) => updateSelectedSeat({ accessibility: event.target.checked })} />Accessible</label>

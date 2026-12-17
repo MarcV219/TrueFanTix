@@ -23,7 +23,9 @@ describe("venue layout editor", () => {
 
     expect(screen.getByText("2 row(s) · 16 seats · purple indicates accessible; amber indicates obstructed view.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add row" }));
-    expect(screen.getByText("3 row(s) · 24 seats · purple indicates accessible; amber indicates obstructed view.")).toBeInTheDocument();
+    const chartSummary = screen.getByText("3 row(s) · 24 seats · purple indicates accessible; amber indicates obstructed view.");
+    expect(chartSummary).toHaveAttribute("aria-live", "polite");
+    expect(chartSummary).toHaveAttribute("aria-atomic", "true");
     expect(screen.getByLabelText("Row C seats")).toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Approved organizer"), "org-1");
