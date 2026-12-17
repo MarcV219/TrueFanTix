@@ -12,8 +12,10 @@ type SourceSeat = { id: string; code: string; label: string; accessibility: bool
 type SourceGaZone = { id: string; code: string; capacity: number; status: SourceSeatStatus; blockedReason: string | null; killedAt: Date | null };
 type SourceLayout = { sections: Array<{ code: string; rows: Array<{ code: string; seats: SourceSeat[] }>; gaZones: SourceGaZone[] }> };
 type InventoryScope = { organizerId: string; eventId: string; layoutSnapshotId: string; priceTierId?: string };
+const SERIALIZABLE_RETRY_COUNT = 1;
 
 const orderByCode = <T extends { code: string }>(items: readonly T[]) => [...items].sort((left, right) => left.code.localeCompare(right.code, "en", { numeric: true, sensitivity: "base" }));
+const isSerializableConflict = (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "P2034";
 
 export function snapshotVenueLayoutConfiguration(configuration: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
   if (configuration === null) return Prisma.JsonNull;
@@ -60,8 +62,10 @@ export function materializeEventLayoutInventory(layout: SourceLayout, scope: Inv
 
 export class PrimaryEventLayoutService {
   constructor(private readonly db: Db, private readonly capability: PrimaryPreflightCapability) {}
-  bindAndMaterialize(input: { actor: Actor; organizerId: string; eventId: string; venueLayoutId: string; requestId: string }) {
-    return this.db.$transaction(async (tx) => {
+  async bindAndMaterialize(input: { actor: Actor; organizerId: string; eventId: string; venueLayoutId: string; requestId: string }) {
+    for (let attempt = 0; attempt <= SERIALIZABLE_RETRY_COUNT; attempt += 1) {
+      try {
+        return await this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
       await tx.$queryRaw`SELECT id FROM "PrimaryEvent" WHERE id=${input.eventId} AND "organizerId"=${input.organizerId} FOR UPDATE`;
       const event = await tx.primaryEvent.findFirst({ where: { id: input.eventId, organizerId: input.organizerId }, select: { status: true } });
@@ -97,6 +101,11 @@ export class PrimaryEventLayoutService {
       if (zones.length) await tx.primaryEventGaZoneInventory.createMany({ data: zones });
       await recordPrimaryAuditAndOutbox(this.capability, tx, { organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, actorType: "USER", action: "EVENT_LAYOUT_BOUND", targetType: "PrimaryEventLayoutSnapshot", targetId: snapshot.id, after: { venueLayoutId: layout.id, sourceLayoutVersion: layout.version, seatCount: seats.length, gaZoneCount: zones.length }, requestId: input.requestId, topic: "primary.event-layout.bound", payload: { organizerId: input.organizerId, eventId: input.eventId, snapshotId: snapshot.id }, idempotencyKey: `${input.requestId}:event-layout-bound` });
       return { snapshot, replayed: false, seatCount: seats.length, gaZoneCount: zones.length, priceTierId: priceTier.id };
-    }, { isolationLevel: "Serializable" });
+        }, { isolationLevel: "Serializable" });
+      } catch (error) {
+        if (!isSerializableConflict(error) || attempt === SERIALIZABLE_RETRY_COUNT) throw error;
+      }
+    }
+    throw new PrimaryDomainError("EVENT_LAYOUT_BIND_RETRY_EXHAUSTED");
   }
 }

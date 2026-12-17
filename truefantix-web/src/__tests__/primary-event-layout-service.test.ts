@@ -172,6 +172,34 @@ describe("primary event layout inventory materialization", () => {
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueGaZoneId: "zone-1", zoneCode: "GA", capacity: 75, status: "AVAILABLE", layoutSnapshotId: "snapshot-1", priceTierId: "tier-1" })] });
   });
 
+  it("retries one serializable bind conflict and materializes the immutable snapshot inventory once", async () => {
+    const layout = {
+      id: "layout-1", name: "Retry Hall", version: 1, configurationHash: "a".repeat(64), configurationJson: { name: "Retry Hall" },
+      sections: [{ code: "ORCH", rows: [{ code: "A", seats: [{ id: "seat-1", code: "1", label: "A1", accessibility: false, companionAllowed: false, isAisle: false, obstructedView: false, status: "ACTIVE" as const, blockedReason: null, killedAt: null }] }], gaZones: [] }],
+    };
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
+      primaryEventLayoutSnapshot: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: "snapshot-1", eventId: "event-1", venueLayoutId: "layout-1" }) },
+      primaryVenueLayout: { findFirst: jest.fn().mockResolvedValue(layout) },
+      primaryTicketType: { findFirst: jest.fn().mockResolvedValue({ id: "ticket-1", name: "Regular", currency: "CAD", basePriceMinor: 5000 }) },
+      primaryEventPriceTier: { create: jest.fn().mockResolvedValue({ id: "tier-1" }) },
+      primaryEventSeatInventory: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      primaryEventGaZoneInventory: { createMany: jest.fn() },
+    };
+    const db = { $transaction: jest.fn().mockRejectedValueOnce({ code: "P2034" }).mockImplementationOnce((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventLayoutService(db as never, {} as never);
+
+    await expect(service.bindAndMaterialize({ actor: { id: "user-1", role: "USER" }, organizerId: "org-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: "retry-bind" }))
+      .resolves.toMatchObject({ replayed: false, snapshot: { id: "snapshot-1" }, seatCount: 1, priceTierId: "tier-1" });
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(tx.primaryEventLayoutSnapshot.create).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventPriceTier.create).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ layoutSnapshotId: "snapshot-1", priceTierId: "tier-1", venueSeatId: "seat-1" })] });
+    expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledTimes(1);
+  });
+
   it("requires an active ticket type before creating a snapshot or unpriced inventory", async () => {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([]),
