@@ -147,6 +147,8 @@ if (!databaseUrl) {
       const scope = await seed();
       const recipient = await user("refund-recipient");
       const replacement = await ticketFor(scope, recipient, `refund-recipient-${sequence}`);
+      const postRefundRecipient = await user("post-refund-recipient");
+      const postRefundReplacement = await ticketFor(scope, postRefundRecipient, `post-refund-recipient-${sequence}`);
       const input = { organizerId: scope.organizer.id, eventId: scope.event.id, layoutSnapshotId: scope.bound.snapshot.id, eventSeatId: scope.seat.id, actorUserId: scope.sender.id, recipientUserId: recipient.id, recipientTicketId: replacement.ticket.id, requestId: `transfer-before-refund-${runId}-${sequence}` };
 
       await expect(transfers.transfer(input)).resolves.toMatchObject({ replayed: false, newTicketId: replacement.ticket.id });
@@ -155,7 +157,7 @@ if (!databaseUrl) {
         seatIds: [scope.seat.id], cancellationKey: `refund:${runId}:${sequence}`, refundId: `refund-${runId}-${sequence}`, requestId: `refund-cancel-${runId}-${sequence}`,
       })).resolves.toMatchObject({ replayed: false, seatIds: [scope.seat.id] });
 
-      await expect(transfers.transfer({ ...input, requestId: `transfer-after-refund-${runId}-${sequence}` }))
+      await expect(transfers.transfer({ ...input, actorUserId: recipient.id, recipientUserId: postRefundRecipient.id, recipientTicketId: postRefundReplacement.ticket.id, requestId: `transfer-after-refund-${runId}-${sequence}` }))
         .rejects.toMatchObject({ code: "SEAT_TRANSFER_NOT_ALLOWED" });
       await expect(db.primaryEventSeatInventory.findUniqueOrThrow({ where: { id: scope.seat.id }, select: { status: true, version: true } }))
         .resolves.toEqual({ status: "CANCELLED", version: 2 });
