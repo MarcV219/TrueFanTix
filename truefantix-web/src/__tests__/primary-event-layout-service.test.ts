@@ -172,6 +172,29 @@ describe("primary event layout inventory materialization", () => {
     expect(tx.primaryEventGaZoneInventory.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ venueGaZoneId: "zone-1", zoneCode: "GA", capacity: 75, status: "AVAILABLE", layoutSnapshotId: "snapshot-1", priceTierId: "tier-1" })] });
   });
 
+  it("requires an active ticket type before creating a snapshot or unpriced inventory", async () => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      primaryEvent: { findFirst: jest.fn().mockResolvedValue({ status: "DRAFT" }) },
+      primaryEventLayoutSnapshot: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+      primaryVenueLayout: { findFirst: jest.fn().mockResolvedValue({ id: "layout-1", name: "Hall", version: 1, configurationHash: "a".repeat(64), configurationJson: {}, sections: [] }) },
+      primaryTicketType: { findFirst: jest.fn().mockResolvedValue(null) },
+      primaryEventPriceTier: { create: jest.fn() },
+      primaryEventSeatInventory: { createMany: jest.fn() },
+      primaryEventGaZoneInventory: { createMany: jest.fn() },
+    };
+    const db = { $transaction: jest.fn((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventLayoutService(db as never, {} as never);
+
+    await expect(service.bindAndMaterialize({ actor: { id: "user-1", role: "USER" }, organizerId: "org-1", eventId: "event-1", venueLayoutId: "layout-1", requestId: "missing-ticket-type" }))
+      .rejects.toThrow("EVENT_LAYOUT_PRICE_TIER_REQUIRED");
+    expect(tx.primaryEventLayoutSnapshot.create).not.toHaveBeenCalled();
+    expect(tx.primaryEventPriceTier.create).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.createMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventGaZoneInventory.createMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it("replays one committed seat and GA snapshot for a new request without regenerating inventory after source edits", async () => {
     const sourceConfiguration = { name: "Replay Hall", sections: [{ code: "ORCH" }] };
     const layout = {
