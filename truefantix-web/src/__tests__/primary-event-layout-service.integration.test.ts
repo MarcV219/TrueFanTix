@@ -78,8 +78,8 @@ if (!databaseUrl) {
 
     async function seedLayout(organizerId: string, name: string, status: "DRAFT" | "PUBLISHED" = "PUBLISHED") {
       const layout = await db.primaryVenueLayout.create({ data: {
-        organizerId, name, version: 1, status, configurationJson: { version: 1, name },
-        configurationHash: name.padEnd(64, "0").slice(0, 64), publishedAt: status === "PUBLISHED" ? new Date() : null,
+        organizerId, name, version: 1, status: "DRAFT", configurationJson: { version: 1, name },
+        configurationHash: name.padEnd(64, "0").slice(0, 64), publishedAt: null,
       } });
       const reserved = await db.primaryVenueSection.create({ data: {
         organizerId, layoutId: layout.id, code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", sortOrder: 0,
@@ -99,7 +99,9 @@ if (!databaseUrl) {
         organizerId, layoutId: layout.id, sectionId: ga.id, code: "LAWN", name: "Lawn", capacity: 100,
         accessibility: true, status: "BLOCKED", blockedReason: "Weather hold",
       } });
-      return layout;
+      return status === "PUBLISHED"
+        ? db.primaryVenueLayout.update({ where: { id: layout.id }, data: { status: "PUBLISHED", publishedAt: new Date() } })
+        : layout;
     }
 
     async function seedPaidOrder(scope: Awaited<ReturnType<typeof seedScope>>, suffix: string) {
@@ -174,6 +176,20 @@ if (!databaseUrl) {
         configurationJson: { version: 1, name: `Copy ${runId}` },
       });
       await expect(db.primaryEventLayoutSnapshot.update({ where: { id: result.snapshot.id }, data: { sourceLayoutName: "mutated" } })).rejects.toThrow(/immutable/i);
+    });
+
+    it("freezes the section, row, seat, and GA-zone tree once its layout version is published", async () => {
+      const scope = await seedScope("published-tree-immutability");
+      const layout = await seedLayout(scope.organizer.id, `Published tree ${runId}`);
+      const section = await db.primaryVenueSection.findFirstOrThrow({ where: { layoutId: layout.id, code: "ORCH" }, select: { id: true } });
+      const row = await db.primaryVenueRow.findFirstOrThrow({ where: { layoutId: layout.id, sectionId: section.id }, select: { id: true } });
+      const seat = await db.primaryVenueSeat.findFirstOrThrow({ where: { layoutId: layout.id, rowId: row.id }, select: { id: true } });
+      const zone = await db.primaryVenueGaZone.findFirstOrThrow({ where: { layoutId: layout.id }, select: { id: true } });
+
+      await expect(db.primaryVenueSection.update({ where: { id: section.id }, data: { name: "Changed" } })).rejects.toThrow(/child records are immutable/i);
+      await expect(db.primaryVenueRow.update({ where: { id: row.id }, data: { label: "Changed" } })).rejects.toThrow(/child records are immutable/i);
+      await expect(db.primaryVenueSeat.update({ where: { id: seat.id }, data: { label: "Changed" } })).rejects.toThrow(/child records are immutable/i);
+      await expect(db.primaryVenueGaZone.update({ where: { id: zone.id }, data: { capacity: 101 } })).rejects.toThrow(/child records are immutable/i);
     });
 
     it("freezes materialized EventSeat and EventGA projection fields while allowing seat lifecycle state", async () => {

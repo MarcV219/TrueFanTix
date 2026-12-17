@@ -83,12 +83,13 @@ if (!databaseUrl) {
       } });
       const ticketType = await db.primaryTicketType.create({ data: { organizerId: organizer.id, eventId: event.id, name: "Transfer", allocatedQuantity: 20, currency: "CAD", basePriceMinor: 2500 } });
       const layout = await db.primaryVenueLayout.create({ data: {
-        organizerId: organizer.id, name: `Transfer layout ${runId}`, version: 1, status: "PUBLISHED", configurationJson: { version: 1 },
-        configurationHash: "a".repeat(64), publishedAt: new Date(),
+        organizerId: organizer.id, name: `Transfer layout ${runId}`, version: 1, status: "DRAFT", configurationJson: { version: 1 },
+        configurationHash: "a".repeat(64), publishedAt: null,
       } });
       const section = await db.primaryVenueSection.create({ data: { organizerId: organizer.id, layoutId: layout.id, code: "ORCH", name: "Orchestra", kind: "RESERVED_SEATING", sortOrder: 0 } });
       const row = await db.primaryVenueRow.create({ data: { organizerId: organizer.id, layoutId: layout.id, sectionId: section.id, code: "A", label: "Row A", sortOrder: 0 } });
       await db.primaryVenueSeat.create({ data: { organizerId: organizer.id, layoutId: layout.id, sectionId: section.id, rowId: row.id, code: "1", label: "A1", sortOrder: 0 } });
+      await db.primaryVenueLayout.update({ where: { id: layout.id }, data: { status: "PUBLISHED", publishedAt: new Date() } });
       const bound = await layouts.bindAndMaterialize({ actor: { id: owner.id, role: owner.role }, organizerId: organizer.id, eventId: event.id, venueLayoutId: layout.id, requestId: `transfer-layout-${runId}-${sequence}` });
       const seat = await db.primaryEventSeatInventory.findFirstOrThrow({ where: { eventId: event.id, layoutSnapshotId: bound.snapshot.id }, select: { id: true } });
       const sender = await user("sender");

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const schema = readFileSync(join(process.cwd(), "prisma/schema.prisma"), "utf8");
+const childFreezeMigration = readFileSync(join(process.cwd(), "prisma/migrations/20261217060000_freeze_published_primary_venue_layout_children/migration.sql"), "utf8");
 
 function model(name: string) {
   const match = schema.match(new RegExp(`model ${name} \\{([\\s\\S]*?)\\n\\}`, "m"));
@@ -56,5 +57,14 @@ describe("reserved-seating persistence schema contract", () => {
     expect(lifecycle).toEqual(expect.stringContaining("eventSeat       PrimaryEventSeatInventory @relation(fields: [eventSeatId, organizerId, eventId, layoutSnapshotId], references: [id, organizerId, eventId, layoutSnapshotId]"));
     expect(lifecycle).toEqual(expect.stringContaining("admissionTicket PrimaryAdmissionTicket     @relation(fields: [admissionTicketId, orderLineId], references: [id, orderLineId]"));
     expect(lifecycle).toEqual(expect.stringContaining("@@unique([eventSeatId, organizerId, eventId, layoutSnapshotId])"));
+  });
+
+  it("freezes the complete canonical venue tree when a layout version is published", () => {
+    expect(childFreezeMigration).toContain("CREATE FUNCTION prevent_published_primary_venue_layout_child_mutation()");
+    expect(childFreezeMigration).toContain("layout_status IS NOT NULL AND layout_status <> 'DRAFT'");
+    for (const entity of ["PrimaryVenueSection", "PrimaryVenueRow", "PrimaryVenueSeat", "PrimaryVenueGaZone"]) {
+      expect(childFreezeMigration).toContain(`CREATE TRIGGER \"${entity}_published_layout_immutable\"`);
+      expect(childFreezeMigration).toContain(`ON \"${entity}\"`);
+    }
   });
 });
