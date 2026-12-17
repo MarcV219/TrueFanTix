@@ -30,6 +30,21 @@ describe("buyer venue map", () => {
     expect(screen.getByRole("status", { name: "Selected seats" })).toHaveTextContent("1 selected");
   });
 
+  it("keeps keyboard focus on a filter while atomically announcing the visible-seat result", async () => {
+    const user = userEvent.setup();
+    render(<BuyerVenueMap seats={seats} />);
+    const showUnavailable = screen.getByRole("checkbox", { name: "Show unavailable" });
+
+    showUnavailable.focus();
+    await user.keyboard(" ");
+
+    expect(showUnavailable).toHaveFocus();
+    expect(showUnavailable).toBeChecked();
+    const visibleSeats = screen.getByRole("status", { name: "Visible seats" });
+    expect(visibleSeats).toHaveAttribute("aria-atomic", "true");
+    expect(visibleSeats).toHaveTextContent("3 seat(s) shown");
+  });
+
   it("passes the selected snapshot-scoped seat IDs to the checkout selection boundary", async () => {
     function SelectionBoundary() {
       const selection = useBuyerSeatSelection();
