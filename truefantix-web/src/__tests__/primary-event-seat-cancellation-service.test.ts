@@ -222,6 +222,16 @@ describe("primary event-seat cancellation", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects blank or noncanonical refund identities before they can become cancellation replay evidence", () => {
+    const { db, service } = fixture();
+
+    expect(() => service.cancelSoldSeats({ ...input, refundId: "   " })).toThrow("SEAT_CANCELLATION_REFUND_ID_INVALID");
+    expect(() => service.cancelSoldSeats({ ...input, refundId: " refund-1 " })).toThrow("SEAT_CANCELLATION_REFUND_ID_INVALID");
+
+    expect(authorizePrimaryEvent).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("fails closed for a mixed held/already-admitted selection without mutation", async () => {
     const { tx, service } = fixture([{ ...sold("seat-1"), admittedAt: now }, sold("seat-2")]);
 

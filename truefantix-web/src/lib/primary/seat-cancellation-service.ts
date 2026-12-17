@@ -21,6 +21,12 @@ function selection(seatIds: string[]) {
   if (new Set(seatIds).size !== seatIds.length) throw new PrimaryDomainError("DUPLICATE_SEAT_SELECTION");
 }
 
+function optionalCanonicalRefundId(refundId: string | undefined) {
+  if (refundId === undefined) return null;
+  if (!refundId.trim() || refundId !== refundId.trim()) throw new PrimaryDomainError("SEAT_CANCELLATION_REFUND_ID_INVALID");
+  return refundId;
+}
+
 function matchingReplay(payload: unknown, scope: { organizerId: string; eventId: string; actorUserId: string; seatIds: string[]; cancellationKey: string; refundId: string | null }) {
   if (!payload || typeof payload !== "object") return false;
   const candidate = payload as Record<string, unknown>;
@@ -46,7 +52,7 @@ export class PrimaryEventSeatCancellationService {
     if (!cancellationKey) throw new PrimaryDomainError("SEAT_CANCELLATION_KEY_REQUIRED");
     const requestId = input.requestId.trim();
     if (!requestId) throw new PrimaryDomainError("SEAT_CANCELLATION_REQUEST_REQUIRED");
-    const refundId = input.refundId ?? null;
+    const refundId = optionalCanonicalRefundId(input.refundId);
     const replayScope = { organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, seatIds: input.seatIds, cancellationKey, refundId };
     const idempotencyKey = `${requestId}:event-seats-cancelled`;
     const cancelledAt = this.clock();
