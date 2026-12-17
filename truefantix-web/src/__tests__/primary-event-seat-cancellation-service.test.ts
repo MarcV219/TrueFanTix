@@ -31,10 +31,16 @@ describe("primary event-seat cancellation", () => {
     await expect(service.cancelSoldSeats(input)).resolves.toEqual(expect.objectContaining({ replayed: false, cancelledAt: now }));
     expect(authorizePrimaryEvent).toHaveBeenCalledWith(expect.objectContaining({ allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], allowPlatformAdmin: false }));
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
-      where: { eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "SOLD", admittedAt: null },
+      where: { organizerId: "org-1", eventId: "event-1", id: { in: ["seat-1", "seat-2"] }, status: "SOLD", admittedAt: null },
       data: { status: "CANCELLED", cancellationKey: "cancel-1", cancelledAt: now, version: { increment: 1 } },
     });
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ action: "EVENT_SEATS_CANCELLED", payload: expect.objectContaining({ refundId: "refund-1" }) }));
+    expect(tx.primaryEventSeatInventory.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: { organizerId: "org-1", eventId: "event-1", cancellationKey: "cancel-1" },
+    }));
+    expect(tx.primaryEventSeatInventory.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: { organizerId: "org-1", eventId: "event-1", id: { in: ["seat-1", "seat-2"] } },
+    }));
   });
 
   it("replays an identical prior cancellation without a second inventory or audit mutation", async () => {

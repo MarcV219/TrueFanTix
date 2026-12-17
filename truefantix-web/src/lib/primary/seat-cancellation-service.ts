@@ -34,13 +34,13 @@ export class PrimaryEventSeatCancellationService {
     return this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
       const priorScope = await tx.primaryEventSeatInventory.findMany({
-        where: { eventId: input.eventId, cancellationKey },
+        where: { organizerId: input.organizerId, eventId: input.eventId, cancellationKey },
         select: { id: true },
       });
       if (priorScope.length !== 0 && (priorScope.length !== input.seatIds.length || priorScope.some((seat) => !input.seatIds.includes(seat.id)))) {
         throw new PrimaryDomainError("SEAT_CANCELLATION_IDEMPOTENCY_CONFLICT");
       }
-      const seats = await tx.primaryEventSeatInventory.findMany({ where: { eventId: input.eventId, id: { in: input.seatIds } }, select: { id: true, eventId: true, status: true, admittedAt: true, cancellationKey: true } });
+      const seats = await tx.primaryEventSeatInventory.findMany({ where: { organizerId: input.organizerId, eventId: input.eventId, id: { in: input.seatIds } }, select: { id: true, eventId: true, status: true, admittedAt: true, cancellationKey: true } });
       if (seats.length !== input.seatIds.length) throw new PrimaryDomainError("SEAT_CANCELLATION_CONFLICT");
       if (seats.every((seat) => seat.status === "CANCELLED" && seat.cancellationKey === cancellationKey)) return { eventId: input.eventId, seatIds: input.seatIds, cancellationKey, replayed: true };
       if (seats.some((seat) => seat.status !== "SOLD" || seat.admittedAt !== null)) {
@@ -48,7 +48,7 @@ export class PrimaryEventSeatCancellationService {
         throw new PrimaryDomainError("SEAT_CANCELLATION_NOT_ALLOWED");
       }
       const cancelled = await tx.primaryEventSeatInventory.updateMany({
-        where: { eventId: input.eventId, id: { in: input.seatIds }, status: "SOLD", admittedAt: null },
+        where: { organizerId: input.organizerId, eventId: input.eventId, id: { in: input.seatIds }, status: "SOLD", admittedAt: null },
         data: { status: "CANCELLED", cancellationKey, cancelledAt, version: { increment: 1 } },
       });
       if (cancelled.count !== input.seatIds.length) throw new PrimaryDomainError("SEAT_CANCELLATION_CONFLICT");
