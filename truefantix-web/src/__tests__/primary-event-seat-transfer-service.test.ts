@@ -83,6 +83,21 @@ describe("primary event-seat transfer", () => {
     expect(tx.primaryAdmissionTicket.update).not.toHaveBeenCalled();
   });
 
+  it("rejects a foreign lifecycle identity before reading or mutating downstream transfer state", async () => {
+    const { tx, service } = fixture({ lifecycle: { eventSeatId: "seat-1", organizerId: "org-other", eventId: "event-1", layoutSnapshotId: "snapshot-1", admissionTicketId: "ticket-1", orderLineId: "line-1", refundId: null } });
+
+    await expect(service.transfer(input)).rejects.toThrow("SEAT_TRANSFER_LIFECYCLE_MISSING");
+
+    expect(tx.primaryEventSeatAssignment.findUnique).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryAdmissionTicket.findFirst).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatAssignment.updateMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatLifecycleLink.update).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatTransferHistory.create).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it("fails closed if another transition changes the exact seat assignment first", async () => {
     const { tx, service } = fixture({ assignmentCount: 0 });
     await expect(service.transfer(input)).rejects.toThrow("SEAT_TRANSFER_CONCURRENT_MODIFICATION");
