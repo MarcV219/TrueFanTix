@@ -32,6 +32,10 @@ function matchingReplay(payload: unknown, scope: { organizerId: string; eventId:
     && JSON.stringify(candidate.seatIds) === JSON.stringify(scope.seatIds);
 }
 
+function isRetryableCancellationError(error: unknown) {
+  return String(error).includes("40001") || (typeof error === "object" && error !== null && "code" in error && (error.code === "P2034" || error.code === "P2002"));
+}
+
 /** Cancels only unscanned sold seats; the same cancellation key is a no-write replay. */
 export class PrimaryEventSeatCancellationService {
   constructor(private readonly db: SeatCancellationDb, private readonly capability: PrimaryPreflightCapability, private readonly clock: () => Date = () => new Date()) {}
@@ -46,7 +50,7 @@ export class PrimaryEventSeatCancellationService {
     const replayScope = { organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, seatIds: input.seatIds, cancellationKey, refundId };
     const idempotencyKey = `${requestId}:event-seats-cancelled`;
     const cancelledAt = this.clock();
-    return this.db.$transaction(async (tx) => {
+    const execute = () => this.db.$transaction(async (tx) => {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "FINANCE", "EVENT_MANAGER"], capability: this.capability, allowPlatformAdmin: false });
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
       if (replay) {
@@ -88,5 +92,19 @@ export class PrimaryEventSeatCancellationService {
       });
       return { eventId: input.eventId, seatIds: input.seatIds, cancellationKey, cancelledAt, replayed: false };
     }, { isolationLevel: "Serializable" });
+    return (async () => {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          return await execute();
+        } catch (error) {
+          if (isRetryableCancellationError(error)) {
+            if (attempt < 4) continue;
+            throw new PrimaryDomainError("SEAT_CANCELLATION_RETRY_EXHAUSTED");
+          }
+          throw error;
+        }
+      }
+      throw new PrimaryDomainError("SEAT_CANCELLATION_RETRY_EXHAUSTED");
+    })();
   }
 }

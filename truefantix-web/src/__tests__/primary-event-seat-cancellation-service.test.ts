@@ -88,6 +88,23 @@ describe("primary event-seat cancellation", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("retries a serializable cancellation abort through the same idempotency boundary and records one release", async () => {
+    const { tx, db, service } = fixture();
+    db.$transaction
+      .mockRejectedValueOnce(Object.assign(new Error("serialization failure"), { code: "P2034" }))
+      .mockImplementationOnce((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx));
+
+    await expect(service.cancelSoldSeats(input)).resolves.toEqual(expect.objectContaining({ replayed: false, cancelledAt: now }));
+
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(1);
+    expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: "SOLD", admittedAt: null }),
+      data: expect.objectContaining({ status: "CANCELLED", cancellationKey: "cancel-1" }),
+    }));
+  });
+
   it("rejects reuse of a cancellation key for a different seat scope before mutation", async () => {
     const seats = [
       { ...sold("seat-1"), status: "CANCELLED" as const, cancellationKey: "cancel-1" },
