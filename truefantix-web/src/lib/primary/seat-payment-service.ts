@@ -59,7 +59,7 @@ export class PrimaryEventSeatPaymentService {
             const payment = await tx.primaryPaymentAttempt.findFirst({ where: { id: paymentAttemptId, orderId, organizerId: input.organizerId, eventId: input.eventId, buyerUserId: input.actorUserId, status: "SUCCEEDED" }, select: { id: true } });
             if (!payment) throw new PrimaryDomainError("SEAT_PAYMENT_NOT_PAYABLE");
             const sold = await tx.primaryEventSeatInventory.updateMany({
-              where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: input.seatIds }, status: "HELD", holdToken, holdExpiresAt: { gt: now } },
+              where: { organizerId: input.organizerId, eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: input.seatIds }, status: "HELD", holdToken, holdExpiresAt: { gt: now } },
               data: { status: "SOLD", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
             });
             if (sold.count !== input.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_NOT_PAYABLE");
