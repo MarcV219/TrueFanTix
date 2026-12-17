@@ -57,7 +57,7 @@ describe("held seat order-binding contract", () => {
     }), select: { id: true } });
     expect(state).toEqual({ status: "SOLD", holdToken: null, holdExpiresAt: null, version: 1 });
     expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledWith({
-      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
+      where: { organizerId: "organizer-1", eventId: "event-1", layoutSnapshotId: "snapshot-1", id: { in: ["seat-1"] }, status: "HELD", holdToken: "hold-1", holdExpiresAt: { gt: now } },
       data: { status: "SOLD", holdToken: null, holdExpiresAt: null, version: { increment: 1 } },
     });
     expect(recordPrimaryAuditAndOutbox).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
