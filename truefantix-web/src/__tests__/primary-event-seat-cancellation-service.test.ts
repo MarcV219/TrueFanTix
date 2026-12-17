@@ -43,6 +43,17 @@ describe("primary event-seat cancellation", () => {
     }));
   });
 
+  it("does not read or mutate reserved-seat inventory when organizer cancellation authorization is denied", async () => {
+    (authorizePrimaryEvent as jest.Mock).mockRejectedValueOnce(new Error("PRIMARY_EVENT_FORBIDDEN"));
+    const { tx, service } = fixture();
+
+    await expect(service.cancelSoldSeats(input)).rejects.toThrow("PRIMARY_EVENT_FORBIDDEN");
+
+    expect(tx.primaryEventSeatInventory.findMany).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it("replays an identical prior cancellation without a second inventory or audit mutation", async () => {
     const seats = ["seat-1", "seat-2"].map((id) => ({ id, eventId: "event-1", status: "CANCELLED" as const, admittedAt: null, cancellationKey: "cancel-1" }));
     const { tx, service } = fixture(seats);
