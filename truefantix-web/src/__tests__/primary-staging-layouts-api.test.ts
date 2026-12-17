@@ -72,13 +72,13 @@ const layout = {
   }],
 };
 
-function createDraftRequest(csrfToken?: string, layoutInput: unknown = layout) {
+function createDraftRequest(csrfToken?: string, layoutInput: unknown = layout, organizerId = "organizer-1") {
   const headers = new Headers({ "content-type": "application/json" });
   if (csrfToken !== undefined) headers.set("x-csrf-token", csrfToken);
   return new Request("http://localhost/api/staging/primary/layouts", {
     method: "POST",
     headers,
-    body: JSON.stringify({ organizerId: "organizer-1", layout: layoutInput }),
+    body: JSON.stringify({ organizerId, layout: layoutInput }),
   });
 }
 
@@ -165,6 +165,26 @@ describe("primary staging layouts route guards", () => {
       layout,
       requestId: expect.stringMatching(/^staging-layout:/),
     }));
+  });
+
+  it("rejects a whitespace organizer scope before the import service can authorize or persist", async () => {
+    const response = await POST(createDraftRequest("valid-token", layout, "   "));
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "INVALID_REQUEST" });
+    expect(mockedVenueLayoutService).not.toHaveBeenCalled();
+    expect(mockCreateDraft).not.toHaveBeenCalled();
+  });
+
+  it("rejects blank layout-binding identifiers before publish or snapshot services run", async () => {
+    const response = await PATCH(updateLayoutRequest({ action: "bind", organizerId: "organizer-1", layoutId: " ", eventId: "event-1" }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ ok: false, error: "INVALID_REQUEST" });
+    expect(mockedVenueLayoutService).not.toHaveBeenCalled();
+    expect(mockedEventLayoutService).not.toHaveBeenCalled();
+    expect(mockBindAndMaterialize).not.toHaveBeenCalled();
   });
 
   it("returns a fail-closed validation response for an invalid small-venue import", async () => {

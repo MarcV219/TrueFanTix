@@ -13,6 +13,7 @@ import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
 
 const noStore = <T extends NextResponse>(response: T) => { response.headers.set("Cache-Control", "private, no-store"); return response; };
 const error = (status: number, code: string) => noStore(NextResponse.json({ ok: false, error: code }, { status }));
+const nonBlankString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
 export async function POST(req: Request) {
   try {
@@ -20,7 +21,7 @@ export async function POST(req: Request) {
     const csrf = await enforceOriginAndCsrf(req); if (!csrf.ok) return noStore(csrf.res);
     const actor = await requirePrimaryStagingActor(); if (!actor) return error(401, "NOT_AUTHENTICATED");
     const body = await req.json().catch(() => null) as { organizerId?: unknown; layout?: unknown } | null;
-    if (!body || typeof body.organizerId !== "string" || !body.layout || typeof body.layout !== "object" || Array.isArray(body.layout) || Object.keys(body).some((key) => key !== "organizerId" && key !== "layout")) return error(400, "INVALID_REQUEST");
+    if (!body || !nonBlankString(body.organizerId) || !body.layout || typeof body.layout !== "object" || Array.isArray(body.layout) || Object.keys(body).some((key) => key !== "organizerId" && key !== "layout")) return error(400, "INVALID_REQUEST");
     const result = await new PrimaryVenueLayoutService(prisma, capability).createDraft({ actor: { id: actor.id, role: actor.role }, organizerId: body.organizerId, requestId: `staging-layout:${randomUUID()}`, layout: body.layout as VenueLayoutImport });
     return noStore(NextResponse.json({ ok: true, result }));
   } catch (cause) {
@@ -45,14 +46,15 @@ export async function PATCH(req: Request) {
     const csrf = await enforceOriginAndCsrf(req); if (!csrf.ok) return noStore(csrf.res);
     const actor = await requirePrimaryStagingActor(); if (!actor) return error(401, "NOT_AUTHENTICATED");
     const body = await req.json().catch(() => null) as { action?: unknown; organizerId?: unknown; layoutId?: unknown; eventId?: unknown } | null;
-    if (!body || typeof body.action !== "string" || typeof body.organizerId !== "string" || typeof body.layoutId !== "string"
+    if (!body || typeof body.action !== "string" || !nonBlankString(body.organizerId) || !nonBlankString(body.layoutId)
+      || (body.eventId !== undefined && !nonBlankString(body.eventId))
       || Object.keys(body).some((key) => !["action", "organizerId", "layoutId", "eventId"].includes(key))) return error(400, "INVALID_REQUEST");
     const requestId = `staging-layout:${randomUUID()}`;
     if (body.action === "publish" && body.eventId === undefined) {
       const result = await new PrimaryVenueLayoutService(prisma, capability).publishDraft({ actor: { id: actor.id, role: actor.role }, organizerId: body.organizerId, layoutId: body.layoutId, requestId });
       return noStore(NextResponse.json({ ok: true, result }));
     }
-    if (body.action === "bind" && typeof body.eventId === "string") {
+    if (body.action === "bind" && nonBlankString(body.eventId)) {
       const result = await new PrimaryEventLayoutService(prisma, capability).bindAndMaterialize({ actor: { id: actor.id, role: actor.role }, organizerId: body.organizerId, eventId: body.eventId, venueLayoutId: body.layoutId, requestId });
       return noStore(NextResponse.json({ ok: true, result }));
     }
