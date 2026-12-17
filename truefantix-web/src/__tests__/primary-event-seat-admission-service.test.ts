@@ -41,7 +41,7 @@ describe("primary event-seat admission scans", () => {
   });
 
   it("replays a matching persisted scan without a second inventory or audit mutation", async () => {
-    const { tx, service } = fixture(2, { organizerId: "org-1", eventId: "event-1", seatIds: ["seat-1", "seat-2"], admittedAt: now.toISOString() });
+    const { tx, service } = fixture(2, { organizerId: "org-1", eventId: "event-1", actorUserId: "scanner-1", seatIds: ["seat-1", "seat-2"], admittedAt: now.toISOString() });
 
     await expect(service.admitSoldSeats(input)).resolves.toEqual({ eventId: "event-1", seatIds: ["seat-1", "seat-2"], admittedAt: now, replayed: true });
     expect(tx.primaryOutboxMessage.findUnique).toHaveBeenCalledWith({ where: { idempotencyKey: "scan-1:event-seats-admitted" }, select: { payloadJson: true } });
@@ -50,9 +50,18 @@ describe("primary event-seat admission scans", () => {
   });
 
   it("fails closed when a scan request ID is replayed for a different seat scope", async () => {
-    const { tx, service } = fixture(2, { organizerId: "org-1", eventId: "event-1", seatIds: ["seat-1"], admittedAt: now.toISOString() });
+    const { tx, service } = fixture(2, { organizerId: "org-1", eventId: "event-1", actorUserId: "scanner-1", seatIds: ["seat-1"], admittedAt: now.toISOString() });
 
     await expect(service.admitSoldSeats(input)).rejects.toThrow("SEAT_ADMISSION_IDEMPOTENCY_CONFLICT");
+    expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
+  it("rejects a durable scan replay from a different scanner before reserved-seat inventory mutation", async () => {
+    const { tx, service } = fixture(2, { organizerId: "org-1", eventId: "event-1", actorUserId: "scanner-1", seatIds: ["seat-1", "seat-2"], admittedAt: now.toISOString() });
+
+    await expect(service.admitSoldSeats({ ...input, actor: { id: "scanner-2", role: "USER" } })).rejects.toThrow("SEAT_ADMISSION_IDEMPOTENCY_CONFLICT");
+
     expect(tx.primaryEventSeatInventory.updateMany).not.toHaveBeenCalled();
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });

@@ -37,9 +37,9 @@ export class PrimaryEventSeatAdmissionService {
       await authorizePrimaryEvent({ store: tx as never, actor: input.actor, organizerId: input.organizerId, eventId: input.eventId, allowedRoles: ["OWNER", "EVENT_MANAGER", "SCANNER"], capability: this.capability, allowPlatformAdmin: false });
       const replay = await tx.primaryOutboxMessage.findUnique({ where: { idempotencyKey }, select: { payloadJson: true } });
       if (replay) {
-        const payload = replay.payloadJson as Partial<{ organizerId: string; eventId: string; seatIds: string[]; admittedAt: string }>;
+        const payload = replay.payloadJson as Partial<{ organizerId: string; eventId: string; actorUserId: string; seatIds: string[]; admittedAt: string }>;
         const replayedAt = typeof payload.admittedAt === "string" ? new Date(payload.admittedAt) : undefined;
-        if (payload.organizerId !== input.organizerId || payload.eventId !== input.eventId || JSON.stringify(payload.seatIds) !== JSON.stringify(input.seatIds) || !replayedAt || Number.isNaN(replayedAt.getTime())) {
+        if (payload.organizerId !== input.organizerId || payload.eventId !== input.eventId || payload.actorUserId !== input.actor.id || JSON.stringify(payload.seatIds) !== JSON.stringify(input.seatIds) || !replayedAt || Number.isNaN(replayedAt.getTime())) {
           throw new PrimaryDomainError("SEAT_ADMISSION_IDEMPOTENCY_CONFLICT");
         }
         return { eventId: input.eventId, seatIds: input.seatIds, admittedAt: replayedAt, replayed: true };
@@ -60,7 +60,7 @@ export class PrimaryEventSeatAdmissionService {
         after: { organizerId: input.organizerId, eventId: input.eventId, status: "SOLD", quantity: input.seatIds.length },
         requestId: scanRequestId,
         topic: "primary.event-seat.admitted",
-        payload: { organizerId: input.organizerId, eventId: input.eventId, seatIds: input.seatIds, admittedAt: admittedAt.toISOString() },
+        payload: { organizerId: input.organizerId, eventId: input.eventId, actorUserId: input.actor.id, seatIds: input.seatIds, admittedAt: admittedAt.toISOString() },
         idempotencyKey,
       });
       return { eventId: input.eventId, seatIds: input.seatIds, admittedAt, replayed: false };
