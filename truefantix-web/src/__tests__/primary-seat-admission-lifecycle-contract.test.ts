@@ -71,6 +71,19 @@ describe("paid event-seat admission lifecycle contract", () => {
     await expect(service.link(input)).resolves.toMatchObject({ eventSeatId: input.eventSeatId, admissionTicketId: input.admissionTicketId, replayed: true });
   });
 
+  it("retries a concurrent durable-link collision and converges to its matching replay", async () => {
+    const { tx, db, service } = fixture();
+    const { requestId: _requestId, ...payload } = input;
+    db.$transaction.mockRejectedValueOnce(Object.assign(new Error("unique constraint"), { code: "P2002" }));
+    tx.primaryOutboxMessage.findUnique.mockResolvedValueOnce({ payloadJson: payload });
+
+    await expect(service.link(input)).resolves.toEqual({ ...payload, replayed: true });
+
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(tx.primaryEventSeatLifecycleLink.create).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["non-sold seat", "primaryEventSeatInventory"],
     ["ticket/order mismatch", "primaryAdmissionTicket"],
