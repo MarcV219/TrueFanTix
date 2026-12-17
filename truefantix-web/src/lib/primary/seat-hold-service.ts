@@ -11,6 +11,7 @@ type SeatHoldTx = {
 type SeatHoldDb = {
   $transaction<T>(fn: (tx: SeatHoldTx) => Promise<T>, options: { isolationLevel: "Serializable" }): Promise<T>;
 };
+const SERIALIZABLE_RETRY_COUNT = 1;
 
 const holdToken = (value: string) => {
   const normalized = value.trim();
@@ -30,6 +31,7 @@ const exactSeatIds = (value: readonly string[]) => {
   return value;
 };
 const versionedAvailable = (selected: readonly ReservableEventSeat[]) => selected.map(({ id, version }) => ({ id, version }));
+const isSerializableConflict = (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "P2034";
 
 /**
  * Uses one serializable transaction and a conditional AVAILABLE update. A
@@ -38,6 +40,17 @@ const versionedAvailable = (selected: readonly ReservableEventSeat[]) => selecte
  */
 export class PrimaryEventSeatHoldService {
   constructor(private readonly db: SeatHoldDb, private readonly clock: () => Date = () => new Date()) {}
+
+  private async withSerializableRetry<T>(operation: () => Promise<T>) {
+    for (let attempt = 0; attempt <= SERIALIZABLE_RETRY_COUNT; attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (!isSerializableConflict(error) || attempt === SERIALIZABLE_RETRY_COUNT) throw error;
+      }
+    }
+    throw new PrimaryDomainError("SEAT_HOLD_RETRY_EXHAUSTED");
+  }
 
   private reclaimExpiredInTransaction(tx: SeatHoldTx, eventId: string, now: Date, layoutSnapshotId?: string) {
     return tx.primaryEventSeatInventory.updateMany({
@@ -53,7 +66,7 @@ export class PrimaryEventSeatHoldService {
     const now = this.clock();
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
-    return this.db.$transaction(async (tx) => {
+    return this.withSerializableRetry(() => this.db.$transaction(async (tx) => {
       await this.reclaimExpiredInTransaction(tx, input.eventId, now, input.layoutSnapshotId);
       const inventory = await tx.primaryEventSeatInventory.findMany({
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, id: { in: seatIds } },
@@ -67,7 +80,7 @@ export class PrimaryEventSeatHoldService {
       });
       if (changed.count !== plan.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_CONFLICT");
       return { holdToken: token, eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, seatIds: plan.seatIds, expiresAt: input.expiresAt };
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }));
   }
 
   createBestAvailableHold(input: { eventId: string; layoutSnapshotId: string; quantity: number; holdToken: string; expiresAt: Date }) {
@@ -77,7 +90,7 @@ export class PrimaryEventSeatHoldService {
     const now = this.clock();
     if (input.expiresAt <= now) throw new PrimaryDomainError("SEAT_HOLD_EXPIRY_REQUIRED");
 
-    return this.db.$transaction(async (tx) => {
+    return this.withSerializableRetry(() => this.db.$transaction(async (tx) => {
       await this.reclaimExpiredInTransaction(tx, input.eventId, now, input.layoutSnapshotId);
       const inventory = await tx.primaryEventSeatInventory.findMany({
         where: { eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, status: "AVAILABLE" },
@@ -91,7 +104,7 @@ export class PrimaryEventSeatHoldService {
       });
       if (changed.count !== plan.seatIds.length) throw new PrimaryDomainError("SEAT_HOLD_CONFLICT");
       return { holdToken: token, eventId: input.eventId, layoutSnapshotId: input.layoutSnapshotId, seatIds: plan.seatIds, expiresAt: input.expiresAt };
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }));
   }
 
   releaseExpired(input: { eventId: string; now?: Date }) {

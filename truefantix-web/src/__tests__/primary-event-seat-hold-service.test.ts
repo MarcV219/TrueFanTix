@@ -90,6 +90,29 @@ describe("primary event exact-seat holds", () => {
     }));
   });
 
+  it("retries one serializable best-available conflict without duplicating the hold mutation", async () => {
+    const tx = {
+      primaryEventSeatInventory: {
+        findMany: jest.fn().mockResolvedValue([seat("seat-1")]),
+        updateMany: jest.fn()
+          .mockResolvedValueOnce({ count: 0 })
+          .mockResolvedValueOnce({ count: 1 }),
+      },
+    };
+    const db = { $transaction: jest.fn().mockRejectedValueOnce({ code: "P2034" }).mockImplementationOnce((callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)) };
+    const service = new PrimaryEventSeatHoldService(db as never, () => now);
+
+    await expect(service.createBestAvailableHold({ eventId: "event-1", layoutSnapshotId: "snapshot-1", quantity: 1, holdToken: "best-retry", expiresAt }))
+      .resolves.toMatchObject({ holdToken: "best-retry", seatIds: ["seat-1"] });
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+    expect(tx.primaryEventSeatInventory.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenCalledTimes(2);
+    expect(tx.primaryEventSeatInventory.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { eventId: "event-1", layoutSnapshotId: "snapshot-1", status: "AVAILABLE", OR: [{ id: "seat-1", version: 0 }] },
+      data: { status: "HELD", holdToken: "best-retry", holdExpiresAt: expiresAt, version: { increment: 1 } },
+    }));
+  });
+
   it("allows only one concurrent conflicting best-available hold to win", async () => {
     const inventory = [seat("seat-1")];
     const tx = {
