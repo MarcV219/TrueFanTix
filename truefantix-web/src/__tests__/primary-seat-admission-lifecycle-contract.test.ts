@@ -94,6 +94,18 @@ describe("paid event-seat admission lifecycle contract", () => {
     expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
   });
 
+  it("exhausts repeated P2002 collisions when no lifecycle replay receipt becomes visible", async () => {
+    const { tx, db, service } = fixture();
+    db.$transaction.mockRejectedValue(Object.assign(new Error("unique constraint"), { code: "P2002" }));
+
+    await expect(service.link(input)).rejects.toThrow("SEAT_LIFECYCLE_RETRY_EXHAUSTED");
+
+    expect(db.$transaction).toHaveBeenCalledTimes(5);
+    expect(tx.primaryOutboxMessage.findUnique).not.toHaveBeenCalled();
+    expect(tx.primaryEventSeatLifecycleLink.create).not.toHaveBeenCalled();
+    expect(recordPrimaryAuditAndOutbox).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["non-sold seat", "primaryEventSeatInventory"],
     ["ticket/order mismatch", "primaryAdmissionTicket"],
