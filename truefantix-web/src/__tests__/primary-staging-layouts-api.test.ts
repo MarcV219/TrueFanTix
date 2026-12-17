@@ -7,7 +7,7 @@ import { PrimaryDomainError } from "@/lib/primary/organizer-service";
 import { requirePrimaryStagingActor, requirePrimaryStagingConsole } from "@/lib/primary/staging-console";
 import { PrimaryVenueLayoutService } from "@/lib/primary/venue-layout-service";
 import { PrimaryEventLayoutService } from "@/lib/primary/event-layout-service";
-import { PATCH, POST } from "@/app/api/staging/primary/layouts/route";
+import { GET, PATCH, POST } from "@/app/api/staging/primary/layouts/route";
 
 jest.mock("@/lib/primary/authorization", () => ({
   ...jest.requireActual("@/lib/primary/authorization"),
@@ -46,6 +46,7 @@ const mockedActor = requirePrimaryStagingActor as jest.MockedFunction<typeof req
 const mockedConsole = requirePrimaryStagingConsole as jest.MockedFunction<typeof requirePrimaryStagingConsole>;
 const mockedVenueLayoutService = PrimaryVenueLayoutService as jest.MockedClass<typeof PrimaryVenueLayoutService>;
 const mockedEventLayoutService = PrimaryEventLayoutService as jest.MockedClass<typeof PrimaryEventLayoutService>;
+const mockedPrisma = prisma as unknown as { primaryVenueLayout?: { findMany: jest.Mock } };
 const mockedAuthorizePrimaryEvent = jest.requireMock("@/lib/primary/authorization").authorizePrimaryEvent as jest.Mock;
 const mockedAuthorizePrimaryOrganizer = jest.requireMock("@/lib/primary/authorization").authorizePrimaryOrganizer as jest.Mock;
 const ActualPrimaryEventLayoutService = jest.requireActual("@/lib/primary/event-layout-service").PrimaryEventLayoutService as typeof PrimaryEventLayoutService;
@@ -164,6 +165,25 @@ describe("primary staging layouts route guards", () => {
       actor: { id: "organizer-user", role: "USER" },
       layout,
       requestId: expect.stringMatching(/^staging-layout:/),
+    }));
+  });
+
+  it("returns the canonical saved layout document so the editor can reload stable IDs and coordinates", async () => {
+    const configurationJson = {
+      name: "Small Hall",
+      sections: [{ sourceId: "section:ORCH", code: "ORCH", coordinates: { x: 0, y: 0 }, rows: [{ sourceId: "section:ORCH:row:A", coordinates: { x: 0, y: 0 }, seats: [{ sourceId: "section:ORCH:row:A:seat:1", coordinates: { x: 0, y: 0 } }] }] }],
+    };
+    const findMany = jest.fn().mockResolvedValue([{ id: "layout-1", organizerId: "organizer-1", name: "Small Hall", version: 1, status: "DRAFT", configurationHash: "a".repeat(64), configurationJson, createdAt: new Date("2026-12-17T00:00:00.000Z"), sections: [] }]);
+    mockedPrisma.primaryVenueLayout = { findMany };
+
+    const response = await GET();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    await expect(response.json()).resolves.toEqual({ ok: true, layouts: [expect.objectContaining({ id: "layout-1", configurationJson })] });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { organizer: { memberships: { some: { userId: "organizer-user", status: "ACTIVE" } } } },
+      select: expect.objectContaining({ configurationJson: true }),
     }));
   });
 
